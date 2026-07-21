@@ -1,0 +1,6 @@
+{
+  "name": "Shri Devi Restro",
+  "description": "Full-stack Restaurant Management and Digital Platform by Shri Devi Restro featuring table tracking, live KOT orders, split billing, operations management, and business reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

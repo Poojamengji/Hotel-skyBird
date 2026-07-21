@@ -1,0 +1,85 @@
+@import "tailwindcss";
+
+@media print {
+  /* 1. Global Print Reset to support thermal receipt rolls cleanly */
+  html, body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  /* 2. Hide all non-printable layout elements and browser navigation elements */
+  header, nav, aside, footer, button, .no-print {
+    display: none !important;
+  }
+
+  /* 3. Disable layout, scroll, and viewport restrictions on all ancestors to prevent cuts */
+  #root,
+  main,
+  div[class*="min-h-screen"],
+  div[class*="fixed"],
+  div[class*="inset-0"],
+  div[class*="bg-black/60"],
+  div[class*="bg-[#1e2022]"] {
+    position: static !important;
+    display: block !important;
+    overflow: visible !important;
+    max-height: none !important;
+    max-width: none !important;
+    height: auto !important;
+    width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    border: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+
+  /* 4. Hide every element except the printable receipt and its children */
+  body * {
+    visibility: hidden;
+  }
+
+  .printable-receipt,
+  .printable-receipt * {
+    visibility: visible !important;
+    color: #000000 !important;
+  }
+
+  /* 5. Format printable receipt to fill the entire printer page width (perfect for 80mm rolls) */
+  .printable-receipt {
+    display: block !important;
+    position: absolute !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    border: none !important;
+    padding: 12px !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+  }
+
+  /* 6. Hide background decoration lines or wavy cuts inside the receipt during printing */
+  .printable-receipt .absolute,
+  .printable-receipt div[class*="bg-gradient"] {
+    display: none !important;
+  }
+
+  /* 7. Ensure text readability and prevent layout line breaks inside content */
+  .printable-receipt div,
+  .printable-receipt p,
+  .printable-receipt span {
+    page-break-inside: avoid !important;
+  }
+}
+
