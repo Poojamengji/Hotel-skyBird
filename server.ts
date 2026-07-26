@@ -4,12 +4,13 @@ import { createServer as createViteServer } from "vite";
 import bcrypt from "bcryptjs";
 import { db } from "./src/db/index.ts";
 import * as schema from "./src/db/schema.ts";
-const { restaurants, items: dbItems, categories: dbCategories } = schema;
+import { eq, and } from "drizzle-orm";
 
-// Mock database storage loaded with initial seed data
-import { INITIAL_CATEGORIES, INITIAL_MENU_ITEMS, INITIAL_TABLES, INITIAL_ORDERS } from "./src/data.ts";
+// Import types for runtime consistency
 import { Order, Table, MenuItem, Category, Expense, CashFlow } from "./src/types.ts";
-import { eq } from "drizzle-orm";
+
+// Import initial seed configurations to automatically prepopulate newly registered restaurants
+import { INITIAL_CATEGORIES, INITIAL_MENU_ITEMS } from "./src/data.ts";
 
 async function startServer() {
   const app = express();
@@ -17,74 +18,23 @@ async function startServer() {
 
   app.use(express.json());
 
-  // Memory tables (Initialize with initial seed data)
-  let dbOrders: Order[] = [...INITIAL_ORDERS];
-  let dbTables: Table[] = [...INITIAL_TABLES];
-  let dbMenuItems: MenuItem[] = [...INITIAL_MENU_ITEMS];
-  let dbCategories: Category[] = [...INITIAL_CATEGORIES];
-  let dbExpenses: Expense[] = [];
-  let dbCashflows: CashFlow[] = [];
+  // Helper middleware to extract restaurantId from headers, query, or body
+  const getRestaurantId = (req: express.Request): number | null => {
+    const rHeader = req.headers["x-restaurant-id"];
+    const rQuery = req.query.restaurantId;
+    const rBody = req.body.restaurantId;
+    const rawId = rHeader || rQuery || rBody;
 
-  let dbRestaurantList: any[] = [];
-  let dbRestaurantDetails = {
-    name: "",
-    kotName: "",
-    tagline: "",
-    gstin: "",
-    address: "",
-    phone: "",
-    email: "",
-    printerName: "XP-80 Thermal POS",
-    kotPrinterName: "KOT-80 Kitchen Printer"
+    if (!rawId) return null;
+    const parsed = parseInt(String(rawId), 10);
+    return isNaN(parsed) ? null : parsed;
   };
 
-  // Helper: Increment order & KOT numbers
-  const getNextBillAndKotNumbers = () => {
-    let maxBill = 11;
-    let maxKot = 12;
-    dbOrders.forEach(o => {
-      const bNum = parseInt(o.billNumber, 10);
-      const kNum = parseInt(o.kotNumber, 10);
-      if (!isNaN(bNum) && bNum > maxBill) maxBill = bNum;
-      if (!isNaN(kNum) && kNum > maxKot) maxKot = kNum;
-    });
-    return {
-      billNumber: String(maxBill + 1),
-      kotNumber: String(maxKot + 1)
-    };
-  };
-
-  // API: Get entire state (dashboard summary)
-  app.get("/api/dashboard", (req, res) => {
-    const totalOrdersCount = dbOrders.length;
-    const activeOrdersCount = dbOrders.filter(o => o.status !== 'settled').length;
-    const readyOrdersCount = dbOrders.filter(o => o.status === 'ready').length;
-    const settledOrdersCount = dbOrders.filter(o => o.status === 'settled').length;
-
-    const totalSales = dbOrders
-      .filter(o => o.status === 'settled')
-      .reduce((sum, o) => sum + (o.complimentary ? 0 : o.total), 0);
-
-    res.json({
-      totalOrdersCount,
-      activeOrdersCount,
-      readyOrdersCount,
-      settledOrdersCount,
-      totalSales,
-      tables: dbTables,
-      orders: dbOrders,
-    });
-  });
-
-  // API: Restaurant Details endpoints
-  app.get("/api/restaurant", (req, res) => {
-    res.json(dbRestaurantDetails);
-  });
-
+  // API: Login endpoint
   app.post("/api/login", async (req, res) => {
     const { username, password } = req.body;
     try {
-      const result = await db.select().from(restaurants).where(eq(restaurants.username, username));
+      const result = await db.select().from(schema.restaurants).where(eq(schema.restaurants.username, username));
       if (result.length === 0) {
         return res.status(401).json({ error: "Invalid username or password" });
       }
@@ -100,21 +50,29 @@ async function startServer() {
     }
   });
 
+  // API: Register endpoint
   app.post("/api/register", async (req, res) => {
     const { name, ownerName, mobile, email, username, password, address, logo } = req.body;
-    const hashedPassword = await bcrypt.hash(password, 10);
+    if (!name || !username || !password) {
+      return res.status(400).json({ error: "Name, username, and password are required" });
+    }
     try {
-      await db.insert(restaurants).values({
+      const hashedPassword = await bcrypt.hash(password, 10);
+      const [newRes] = await db.insert(schema.restaurants).values({
         name,
-        ownerName,
-        mobile,
-        email,
+        ownerName: ownerName || "",
+        mobile: mobile || "",
+        email: email || "",
         username,
         password: hashedPassword,
-        address,
-        logo
-      });
-      res.status(201).json({ success: true });
+        address: address || "",
+        logo: logo || "",
+        kotName: name + " KOT",
+        tagline: "Quality Food, Great Service",
+        phone: mobile || ""
+      }).returning();
+
+      res.status(201).json({ success: true, restaurantId: newRes.id });
     } catch (error: any) {
       console.error("Error registering restaurant:", error);
       if (error.code === '23505') {
@@ -125,82 +83,217 @@ async function startServer() {
     }
   });
 
-  app.put("/api/restaurant", (req, res) => {
-    const { name, kotName, tagline, gstin, address, phone, email, printerName, kotPrinterName } = req.body;
-    if (name !== undefined) dbRestaurantDetails.name = name;
-    if (kotName !== undefined) dbRestaurantDetails.kotName = kotName;
-    if (tagline !== undefined) dbRestaurantDetails.tagline = tagline;
-    if (gstin !== undefined) dbRestaurantDetails.gstin = gstin;
-    if (address !== undefined) dbRestaurantDetails.address = address;
-    if (phone !== undefined) dbRestaurantDetails.phone = phone;
-    if (email !== undefined) dbRestaurantDetails.email = email;
-    if (printerName !== undefined) dbRestaurantDetails.printerName = printerName;
-    if (kotPrinterName !== undefined) dbRestaurantDetails.kotPrinterName = kotPrinterName;
-
-    // Create a new distinct historic record
-    const newId = `res_${Date.now()}`;
-    const now = new Date();
-    const pad = (n: number) => String(n).padStart(2, '0');
-    const savedAt = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-    
-    // Set all others to inactive
-    dbRestaurantList.forEach(r => r.isActive = false);
-
-    const newRecord = {
-      id: newId,
-      name: dbRestaurantDetails.name,
-      kotName: dbRestaurantDetails.kotName,
-      tagline: dbRestaurantDetails.tagline,
-      gstin: dbRestaurantDetails.gstin,
-      address: dbRestaurantDetails.address,
-      phone: dbRestaurantDetails.phone,
-      email: dbRestaurantDetails.email,
-      printerName: dbRestaurantDetails.printerName,
-      kotPrinterName: dbRestaurantDetails.kotPrinterName,
-      savedAt,
-      isActive: true
-    };
-    dbRestaurantList.push(newRecord);
-
-    res.json(dbRestaurantDetails);
-  });
-
-  app.get("/api/restaurant/history", (req, res) => {
-    res.json(dbRestaurantList);
-  });
-
-  app.post("/api/restaurant/activate", (req, res) => {
-    const { id } = req.body;
-    const record = dbRestaurantList.find(r => r.id === id);
-    if (record) {
-      dbRestaurantList.forEach(r => r.isActive = (r.id === id));
-      dbRestaurantDetails.name = record.name;
-      dbRestaurantDetails.kotName = record.kotName;
-      dbRestaurantDetails.tagline = record.tagline;
-      dbRestaurantDetails.gstin = record.gstin;
-      dbRestaurantDetails.address = record.address;
-      dbRestaurantDetails.phone = record.phone;
-      dbRestaurantDetails.email = record.email;
-      if (record.printerName !== undefined) dbRestaurantDetails.printerName = record.printerName;
-      if (record.kotPrinterName !== undefined) dbRestaurantDetails.kotPrinterName = record.kotPrinterName;
-      res.json({ success: true, active: dbRestaurantDetails, list: dbRestaurantList });
-    } else {
-      res.status(404).json({ error: "Restaurant record not found" });
+  // API: Get Restaurant Details
+  app.get("/api/restaurant", async (req, res) => {
+    const resId = getRestaurantId(req);
+    if (!resId) {
+      return res.status(400).json({ error: "Restaurant ID is required" });
+    }
+    try {
+      const result = await db.select().from(schema.restaurants).where(eq(schema.restaurants.id, resId));
+      if (result.length === 0) {
+        return res.status(404).json({ error: "Restaurant not found" });
+      }
+      const r = result[0];
+      res.json({
+        name: r.name,
+        kotName: r.kotName ?? (r.name + " KOT"),
+        tagline: r.tagline ?? "Quality Food, Great Service",
+        gstin: r.gstin ?? "27SHRIDEVI9481R1Z2",
+        address: r.address ?? "",
+        phone: r.phone ?? (r.mobile ?? ""),
+        email: r.email ?? "",
+        printerName: r.printerName ?? "XP-80 Thermal POS",
+        kotPrinterName: r.kotPrinterName ?? "KOT-80 Kitchen Printer"
+      });
+    } catch (err) {
+      console.error("Error fetching restaurant:", err);
+      res.status(500).json({ error: "Failed to fetch restaurant details" });
     }
   });
 
-  app.get("/api/categories/:restaurantId", async (req, res) => {
-    const { restaurantId } = req.params;
-    const parsedId = parseInt(restaurantId);
+  // API: Update Restaurant Details
+  app.put("/api/restaurant", async (req, res) => {
+    const resId = getRestaurantId(req);
+    if (!resId) {
+      return res.status(400).json({ error: "Restaurant ID is required" });
+    }
+    const { name, kotName, tagline, gstin, address, phone, email, printerName, kotPrinterName } = req.body;
     try {
-      const result = await db.select().from(schema.categories).where(eq(schema.categories.restaurantId, parsedId));
-      res.json(result);
+      await db.update(schema.restaurants)
+        .set({
+          name: name !== undefined ? name : undefined,
+          kotName: kotName !== undefined ? kotName : undefined,
+          tagline: tagline !== undefined ? tagline : undefined,
+          gstin: gstin !== undefined ? gstin : undefined,
+          address: address !== undefined ? address : undefined,
+          phone: phone !== undefined ? phone : undefined,
+          email: email !== undefined ? email : undefined,
+          printerName: printerName !== undefined ? printerName : undefined,
+          kotPrinterName: kotPrinterName !== undefined ? kotPrinterName : undefined
+        })
+        .where(eq(schema.restaurants.id, resId));
+
+      const result = await db.select().from(schema.restaurants).where(eq(schema.restaurants.id, resId));
+      const r = result[0];
+      res.json({
+        name: r.name,
+        kotName: r.kotName ?? r.name,
+        tagline: r.tagline ?? "",
+        gstin: r.gstin ?? "",
+        address: r.address ?? "",
+        phone: r.phone ?? "",
+        email: r.email ?? "",
+        printerName: r.printerName ?? "XP-80 Thermal POS",
+        kotPrinterName: r.kotPrinterName ?? "KOT-80 Kitchen Printer"
+      });
+    } catch (err) {
+      console.error("Error updating restaurant:", err);
+      res.status(500).json({ error: "Failed to update restaurant details" });
+    }
+  });
+
+  // API: Get config history (mock history list containing only the active config record)
+  app.get("/api/restaurant/history", async (req, res) => {
+    const resId = getRestaurantId(req);
+    if (!resId) {
+      return res.status(400).json({ error: "Restaurant ID is required" });
+    }
+    try {
+      const result = await db.select().from(schema.restaurants).where(eq(schema.restaurants.id, resId));
+      if (result.length === 0) {
+        return res.json([]);
+      }
+      const r = result[0];
+      const record = {
+        id: `res_active`,
+        name: r.name,
+        kotName: r.kotName || r.name,
+        tagline: r.tagline || "",
+        gstin: r.gstin || "",
+        address: r.address || "",
+        phone: r.phone || "",
+        email: r.email || "",
+        printerName: r.printerName || "XP-80 Thermal POS",
+        kotPrinterName: r.kotPrinterName || "KOT-80 Kitchen Printer",
+        savedAt: new Date().toISOString(),
+        isActive: true
+      };
+      res.json([record]);
+    } catch (err) {
+      console.error("Error fetching restaurant history:", err);
+      res.status(500).json({ error: "Failed to fetch history" });
+    }
+  });
+
+  app.post("/api/restaurant/activate", async (req, res) => {
+    const resId = getRestaurantId(req);
+    if (!resId) {
+      return res.status(400).json({ error: "Restaurant ID is required" });
+    }
+    try {
+      const result = await db.select().from(schema.restaurants).where(eq(schema.restaurants.id, resId));
+      if (result.length === 0) {
+        return res.status(404).json({ error: "Restaurant not found" });
+      }
+      const r = result[0];
+      const details = {
+        name: r.name,
+        kotName: r.kotName || r.name,
+        tagline: r.tagline || "",
+        gstin: r.gstin || "",
+        address: r.address || "",
+        phone: r.phone || "",
+        email: r.email || "",
+        printerName: r.printerName || "XP-80 Thermal POS",
+        kotPrinterName: r.kotPrinterName || "KOT-80 Kitchen Printer"
+      };
+      res.json({
+        success: true,
+        active: details,
+        list: [{ ...details, id: "res_active", savedAt: new Date().toISOString(), isActive: true }]
+      });
+    } catch (err) {
+      console.error("Error activating config:", err);
+      res.status(500).json({ error: "Failed to activate config" });
+    }
+  });
+
+  const seedingPromises = new Map<number, Promise<void>>();
+  const ensureSeeded = (restaurantId: number): Promise<void> => {
+    if (!seedingPromises.has(restaurantId)) {
+      const p = (async () => {
+        // 1. Seed categories & items if empty
+        const catList = await db.select().from(schema.categories).where(eq(schema.categories.restaurantId, restaurantId));
+        if (catList.length === 0) {
+          console.log(`Auto-seeding default categories & items for restaurant: ${restaurantId}`);
+          const catMap: { [key: string]: number } = {};
+          for (const c of INITIAL_CATEGORIES) {
+            const slug = c.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+            const [inserted] = await db.insert(schema.categories).values({
+              restaurantId,
+              name: c.name,
+              slug
+            }).returning();
+            catMap[c.id] = inserted.id;
+          }
+
+          for (const item of INITIAL_MENU_ITEMS) {
+            const dbCatId = catMap[item.category];
+            if (dbCatId) {
+              await db.insert(schema.items).values({
+                restaurantId,
+                categoryId: dbCatId,
+                name: item.name,
+                price: item.price,
+                available: true
+              });
+            }
+          }
+        }
+
+        // 2. Seed tables if empty
+        const tablesList = await db.select().from(schema.tables).where(eq(schema.tables.restaurantId, restaurantId));
+        if (tablesList.length === 0) {
+          console.log(`Auto-seeding default tables layout for restaurant ID: ${restaurantId}`);
+          const defaultTables = [
+            { id: `T1_${restaurantId}`, restaurantId, name: "Table 1", type: "General AC", status: "blank" },
+            { id: `T2_${restaurantId}`, restaurantId, name: "Table 2", type: "General AC", status: "blank" },
+            { id: `T3_${restaurantId}`, restaurantId, name: "Table 3", type: "General AC", status: "blank" },
+            { id: `T4_${restaurantId}`, restaurantId, name: "Table 4", type: "General AC", status: "blank" },
+            { id: `T5_${restaurantId}`, restaurantId, name: "Table 5", type: "General AC", status: "blank" },
+            { id: `T6_${restaurantId}`, restaurantId, name: "Table 6", type: "General AC", status: "blank" },
+            { id: `T7_${restaurantId}`, restaurantId, name: "Table 7", type: "Family AC", status: "blank" },
+            { id: `T8_${restaurantId}`, restaurantId, name: "Table 8", type: "Family AC", status: "blank" },
+            { id: `T9_${restaurantId}`, restaurantId, name: "Table 9", type: "Family AC", status: "blank" }
+          ];
+          for (const t of defaultTables) {
+            await db.insert(schema.tables).values(t);
+          }
+        }
+      })();
+      seedingPromises.set(restaurantId, p);
+    }
+    return seedingPromises.get(restaurantId)!;
+  };
+
+  // API: Get categories
+  app.get("/api/categories/:restaurantId", async (req, res) => {
+    const parsedId = parseInt(req.params.restaurantId, 10);
+    if (isNaN(parsedId)) {
+      return res.status(400).json({ error: "Invalid Restaurant ID" });
+    }
+    try {
+      await ensureSeeded(parsedId);
+      const catList = await db.select().from(schema.categories).where(eq(schema.categories.restaurantId, parsedId));
+      res.json(catList);
     } catch (e) {
-      console.error("DEBUG: Error fetching categories", e);
+      console.error("Error fetching categories", e);
       res.status(500).json({ error: "Internal Server Error" });
     }
   });
 
+  // API: Create Category
   app.post("/api/categories", async (req, res) => {
     const { restaurantId, name } = req.body;
     if (!name || !name.trim()) {
@@ -209,6 +302,9 @@ async function startServer() {
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     try {
       const parsedResId = parseInt(restaurantId);
+      if (isNaN(parsedResId)) {
+        return res.status(400).json({ error: "Invalid Restaurant ID" });
+      }
       const existing = await db.select().from(schema.categories).where(eq(schema.categories.restaurantId, parsedResId));
       const normalizedNewName = name.trim().toLowerCase();
       const isDuplicate = existing.some(c => c.name.trim().toLowerCase() === normalizedNewName);
@@ -223,325 +319,599 @@ async function startServer() {
       });
       res.status(201).json({ success: true });
     } catch (e) {
-      console.error("DEBUG: Error inserting category", e);
+      console.error("Error inserting category", e);
       res.status(500).json({ error: "Internal Server Error" });
     }
   });
 
+  // API: Get items
   app.get("/api/items/:restaurantId", async (req, res) => {
-    const { restaurantId } = req.params;
-    const parsedId = parseInt(restaurantId);
+    const parsedId = parseInt(req.params.restaurantId, 10);
+    if (isNaN(parsedId)) {
+      return res.status(400).json({ error: "Invalid Restaurant ID" });
+    }
     try {
+      await ensureSeeded(parsedId);
       const result = await db.select().from(schema.items).where(eq(schema.items.restaurantId, parsedId));
       res.json(result);
     } catch (e) {
-      console.error("DEBUG: Error fetching items", e);
+      console.error("Error fetching items", e);
       res.status(500).json({ error: "Internal Server Error" });
     }
   });
 
+  // API: Create item
   app.post("/api/items", async (req, res) => {
     const { restaurantId, name, price, categoryId } = req.body;
-    await db.insert(dbItems).values({ 
-      restaurantId: parseInt(restaurantId), 
-      name, 
-      price: parseInt(price), 
-      categoryId: parseInt(categoryId) 
-    });
-    res.status(201).json({ success: true });
+    const parsedResId = parseInt(restaurantId);
+    const parsedCatId = parseInt(categoryId);
+    const parsedPrice = parseInt(price);
+
+    if (isNaN(parsedResId) || isNaN(parsedCatId) || !name || isNaN(parsedPrice)) {
+      return res.status(400).json({ error: "Invalid item configuration fields" });
+    }
+    try {
+      await db.insert(schema.items).values({ 
+        restaurantId: parsedResId, 
+        categoryId: parsedCatId,
+        name, 
+        price: parsedPrice,
+        available: true
+      });
+      res.status(201).json({ success: true });
+    } catch (e) {
+      console.error("Error creating item:", e);
+      res.status(500).json({ error: "Failed to create item" });
+    }
   });
 
+  // API: Update item
   app.put("/api/items/:id", async (req, res) => {
     const { id } = req.params;
     const { name, price, categoryId } = req.body;
     try {
-      await db.update(dbItems)
+      await db.update(schema.items)
         .set({ 
           name, 
-          price: parseInt(price), 
-          categoryId: parseInt(categoryId) 
+          price: price !== undefined ? parseInt(price) : undefined, 
+          categoryId: categoryId !== undefined ? parseInt(categoryId) : undefined 
         })
-        .where(eq(dbItems.id, parseInt(id)));
+        .where(eq(schema.items.id, parseInt(id)));
       res.json({ success: true });
     } catch (e) {
-      console.error("DEBUG: Error updating item", e);
+      console.error("Error updating item", e);
       res.status(500).json({ error: "Internal Server Error" });
     }
   });
 
+  // API: Delete item
   app.delete("/api/items/:id", async (req, res) => {
     const { id } = req.params;
     try {
-      await db.delete(dbItems).where(eq(dbItems.id, parseInt(id)));
+      await db.delete(schema.items).where(eq(schema.items.id, parseInt(id)));
       res.json({ success: true });
     } catch (e) {
-      console.error("DEBUG: Error deleting item", e);
+      console.error("Error deleting item", e);
       res.status(500).json({ error: "Internal Server Error" });
     }
   });
 
-  // API: Orders endpoints
-  app.get("/api/orders", (req, res) => {
-    res.json(dbOrders);
-  });
-
-  app.post("/api/orders", (req, res) => {
-    const { type, tableId, customer, items, total, complimentary, paymentMethod, isKotOnly } = req.body;
-    const { billNumber, kotNumber } = getNextBillAndKotNumbers();
-    const now = new Date();
-    
-    // Format minutes/seconds for matching the photo layout (e.g. 17:03, 24:21)
-    const hh = String(now.getHours()).padStart(2, '0');
-    const mm = String(now.getMinutes()).padStart(2, '0');
-    const timeStr = `${hh}:${mm}`;
-
-    const newOrder: Order = {
-      id: `ord_${Date.now()}`,
-      billNumber,
-      kotNumber,
-      type,
-      tableId,
-      customer,
-      items,
-      total,
-      complimentary: !!complimentary,
-      paymentMethod: paymentMethod || undefined,
-      status: 'pending',
-      createdAt: now.toISOString(),
-      timeStr,
-      elapsedMinutes: 0
-    };
-
-    dbOrders.unshift(newOrder); // Add to beginning
-
-    // Update Table status if it's a Dine In order
-    if (type === 'dine_in' && tableId) {
-      const tableIdx = dbTables.findIndex(t => t.id === tableId);
-      if (tableIdx !== -1) {
-        dbTables[tableIdx].status = isKotOnly ? 'running_kot' : 'running';
-        dbTables[tableIdx].orderId = newOrder.id;
-        dbTables[tableIdx].amount = total;
-        dbTables[tableIdx].minutesElapsed = 0;
-      }
+  // API: Get dashboard summary
+  app.get("/api/dashboard", async (req, res) => {
+    const resId = getRestaurantId(req);
+    if (!resId) {
+      return res.status(400).json({ error: "Restaurant ID is required" });
     }
+    try {
+      await ensureSeeded(resId);
+      const ordersResult = await db.select().from(schema.orders).where(eq(schema.orders.restaurantId, resId));
+      const tablesResult = await db.select().from(schema.tables).where(eq(schema.tables.restaurantId, resId));
 
-    // Add cashflow if paid immediately on pick_up or delivery
-    if ((type === 'pick_up' || type === 'delivery') && paymentMethod && paymentMethod !== 'due') {
-      dbCashflows.push({
-        id: `cf_${Date.now()}`,
-        type: 'in',
-        amount: total,
-        description: `Order #${billNumber} Payment (${paymentMethod})`,
-        source: 'billing',
-        date: now.toISOString().split('T')[0]
+      const mappedOrders = ordersResult.map(o => {
+        let elapsed = o.elapsedMinutes || 0;
+        if (o.status !== 'settled') {
+          try {
+            const diff = Date.now() - new Date(o.createdAt).getTime();
+            elapsed = diff > 0 ? Math.floor(diff / 60000) : 0;
+          } catch (e) {
+            console.error("Error parsing order createdAt", o.createdAt, e);
+          }
+        }
+        return {
+          id: o.id,
+          billNumber: o.billNumber,
+          kotNumber: o.kotNumber,
+          type: o.type,
+          tableId: o.tableId || undefined,
+          customer: o.customer || undefined,
+          items: o.items,
+          total: o.total,
+          paymentMethod: o.paymentMethod || undefined,
+          status: o.status,
+          complimentary: o.complimentary,
+          isPaid: o.isPaid,
+          createdAt: o.createdAt,
+          timeStr: o.timeStr,
+          elapsedMinutes: elapsed
+        };
       });
-    }
 
-    res.status(201).json(newOrder);
+      const mappedTables = tablesResult.map(t => {
+        let minElapsed = t.minutesElapsed || 0;
+        if (t.status !== 'blank' && t.orderId) {
+          const matchingOrder = ordersResult.find(o => o.id === t.orderId);
+          if (matchingOrder) {
+            try {
+              const diff = Date.now() - new Date(matchingOrder.createdAt).getTime();
+              minElapsed = diff > 0 ? Math.floor(diff / 60000) : 0;
+            } catch (e) {
+              console.error("Error parsing matching order createdAt", matchingOrder.createdAt, e);
+            }
+          }
+        }
+        return {
+          id: t.id,
+          name: t.name,
+          type: t.type,
+          status: t.status,
+          orderId: t.orderId || undefined,
+          amount: t.amount || undefined,
+          minutesElapsed: minElapsed
+        };
+      });
+
+      const totalOrdersCount = mappedOrders.length;
+      const activeOrdersCount = mappedOrders.filter(o => o.status !== 'settled').length;
+      const readyOrdersCount = mappedOrders.filter(o => o.status === 'ready').length;
+      const settledOrdersCount = mappedOrders.filter(o => o.status === 'settled').length;
+
+      const totalSales = mappedOrders
+        .filter(o => o.status === 'settled')
+        .reduce((sum, o) => sum + (o.complimentary ? 0 : o.total), 0);
+
+      res.json({
+        totalOrdersCount,
+        activeOrdersCount,
+        readyOrdersCount,
+        settledOrdersCount,
+        totalSales,
+        tables: mappedTables,
+        orders: mappedOrders
+      });
+    } catch (err) {
+      console.error("Error generating dashboard stats:", err);
+      res.status(500).json({ error: "Failed to generate dashboard statistics" });
+    }
   });
 
-  app.put("/api/orders/:id", (req, res) => {
-    const { id } = req.params;
-    const { status, paymentMethod, complimentary } = req.body;
-
-    const orderIdx = dbOrders.findIndex(o => o.id === id);
-    if (orderIdx === -1) {
-      return res.status(404).json({ error: "Order not found" });
+  // API: Get Orders
+  app.get("/api/orders", async (req, res) => {
+    const resId = getRestaurantId(req);
+    if (!resId) {
+      return res.status(400).json({ error: "Restaurant ID is required" });
     }
+    try {
+      const ordersResult = await db.select().from(schema.orders).where(eq(schema.orders.restaurantId, resId));
+      const sorted = ordersResult.sort((a, b) => b.id.localeCompare(a.id));
+      res.json(sorted);
+    } catch (err) {
+      console.error("Error fetching orders:", err);
+      res.status(500).json({ error: "Failed to fetch orders" });
+    }
+  });
 
-    const order = dbOrders[orderIdx];
-    
-    if (status) order.status = status;
-    if (paymentMethod) order.paymentMethod = paymentMethod;
-    if (complimentary !== undefined) order.complimentary = complimentary;
+  // API: Create Order
+  app.post("/api/orders", async (req, res) => {
+    const resId = getRestaurantId(req);
+    if (!resId) {
+      return res.status(400).json({ error: "Restaurant ID is required" });
+    }
+    const { type, tableId, customer, items, total, complimentary, paymentMethod, isKotOnly } = req.body;
+    try {
+      // Generate next sequential KOT and Bill numbers for this restaurant
+      const ordersResult = await db.select().from(schema.orders).where(eq(schema.orders.restaurantId, resId));
+      let maxBill = 11;
+      let maxKot = 12;
+      ordersResult.forEach(o => {
+        const bNum = parseInt(o.billNumber, 10);
+        const kNum = parseInt(o.kotNumber, 10);
+        if (!isNaN(bNum) && bNum > maxBill) maxBill = bNum;
+        if (!isNaN(kNum) && kNum > maxKot) maxKot = kNum;
+      });
+      const billNumber = String(maxBill + 1);
+      const kotNumber = String(maxKot + 1);
 
-    // Handle settlement
-    if (status === 'settled') {
-      order.isPaid = true;
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      const timeStr = `${hh}:${mm}`;
 
-      // Reset Table
-      if (order.type === 'dine_in' && order.tableId) {
-        const tableIdx = dbTables.findIndex(t => t.id === order.tableId);
-        if (tableIdx !== -1) {
-          dbTables[tableIdx].status = 'blank';
-          delete dbTables[tableIdx].orderId;
-          delete dbTables[tableIdx].amount;
-          delete dbTables[tableIdx].minutesElapsed;
+      const orderId = `ord_${Date.now()}`;
+      const newOrder = {
+        id: orderId,
+        restaurantId: resId,
+        billNumber,
+        kotNumber,
+        type,
+        tableId: tableId || null,
+        customer: customer || null,
+        items,
+        total: parseInt(total) || 0,
+        paymentMethod: paymentMethod || null,
+        status: 'pending',
+        complimentary: !!complimentary,
+        isPaid: false,
+        createdAt: now.toISOString(),
+        timeStr,
+        elapsedMinutes: 0
+      };
+
+      await db.insert(schema.orders).values(newOrder);
+
+      // Update Table status if it's a Dine In order
+      if (type === 'dine_in' && tableId) {
+        await db.update(schema.tables)
+          .set({
+            status: isKotOnly ? 'running_kot' : 'running',
+            orderId: orderId,
+            amount: parseInt(total) || 0,
+            minutesElapsed: 0
+          })
+          .where(and(eq(schema.tables.restaurantId, resId), eq(schema.tables.id, tableId)));
+      }
+
+      // Add cashflow entry if settled immediately
+      if ((type === 'pick_up' || type === 'delivery') && paymentMethod && paymentMethod !== 'due') {
+        const cfId = `cf_${Date.now()}`;
+        await db.insert(schema.cashflows).values({
+          id: cfId,
+          restaurantId: resId,
+          type: 'in',
+          amount: parseInt(total) || 0,
+          description: `Order #${billNumber} Payment (${paymentMethod})`,
+          source: 'billing',
+          date: now.toISOString().split('T')[0]
+        });
+      }
+
+      res.status(201).json(newOrder);
+    } catch (err) {
+      console.error("Error creating order:", err);
+      res.status(500).json({ error: "Failed to create order" });
+    }
+  });
+
+  // API: Update Order Status
+  app.put("/api/orders/:id", async (req, res) => {
+    const { id } = req.params;
+    const resId = getRestaurantId(req);
+    if (!resId) {
+      return res.status(400).json({ error: "Restaurant ID is required" });
+    }
+    const { status, paymentMethod, complimentary } = req.body;
+    try {
+      const existingResult = await db.select().from(schema.orders).where(and(eq(schema.orders.restaurantId, resId), eq(schema.orders.id, id)));
+      if (existingResult.length === 0) {
+        return res.status(404).json({ error: "Order not found" });
+      }
+      const order = existingResult[0];
+
+      const updatedFields: any = {};
+      if (status) updatedFields.status = status;
+      if (paymentMethod) updatedFields.paymentMethod = paymentMethod;
+      if (complimentary !== undefined) updatedFields.complimentary = complimentary;
+
+      if (status === 'settled') {
+        updatedFields.isPaid = true;
+      }
+
+      await db.update(schema.orders)
+        .set(updatedFields)
+        .where(and(eq(schema.orders.restaurantId, resId), eq(schema.orders.id, id)));
+
+      if (status === 'settled') {
+        // Reset Table status
+        if (order.type === 'dine_in' && order.tableId) {
+          await db.update(schema.tables)
+            .set({
+              status: 'blank',
+              orderId: null,
+              amount: null,
+              minutesElapsed: 0
+            })
+            .where(and(eq(schema.tables.restaurantId, resId), eq(schema.tables.id, order.tableId)));
+        }
+
+        // Cash flow record bookkeeping
+        const finalPaymentMethod = paymentMethod || order.paymentMethod;
+        const isComp = complimentary !== undefined ? complimentary : order.complimentary;
+        if (!isComp && finalPaymentMethod && finalPaymentMethod !== 'due') {
+          const cfId = `cf_${Date.now()}`;
+          await db.insert(schema.cashflows).values({
+            id: cfId,
+            restaurantId: resId,
+            type: 'in',
+            amount: order.total,
+            description: `Order #${order.billNumber} Settle (${finalPaymentMethod})`,
+            source: 'billing',
+            date: new Date().toISOString().split('T')[0]
+          });
         }
       }
 
-      // Add to cashflow
-      if (!order.complimentary && order.paymentMethod && order.paymentMethod !== 'due') {
-        dbCashflows.push({
-          id: `cf_${Date.now()}`,
-          type: 'in',
-          amount: order.total,
-          description: `Order #${order.billNumber} Settle (${order.paymentMethod})`,
-          source: 'billing',
-          date: new Date().toISOString().split('T')[0]
-        });
-      }
+      const freshResult = await db.select().from(schema.orders).where(and(eq(schema.orders.restaurantId, resId), eq(schema.orders.id, id)));
+      res.json(freshResult[0]);
+    } catch (err) {
+      console.error("Error updating order:", err);
+      res.status(500).json({ error: "Failed to update order" });
     }
-
-    res.json(order);
   });
 
-  // API: Tables endpoints
-  app.get("/api/tables", (req, res) => {
-    res.json(dbTables);
-  });
-
-  app.put("/api/tables/:id", (req, res) => {
-    const { id } = req.params;
-    const { status, amount, orderId } = req.body;
-
-    const tableIdx = dbTables.findIndex(t => t.id === id);
-    if (tableIdx === -1) {
-      return res.status(404).json({ error: "Table not found" });
+  // API: Get Tables
+  app.get("/api/tables", async (req, res) => {
+    const resId = getRestaurantId(req);
+    if (!resId) {
+      return res.status(400).json({ error: "Restaurant ID is required" });
     }
-
-    if (status) dbTables[tableIdx].status = status;
-    if (amount !== undefined) dbTables[tableIdx].amount = amount;
-    if (orderId !== undefined) dbTables[tableIdx].orderId = orderId;
-
-    res.json(dbTables[tableIdx]);
+    try {
+      await ensureSeeded(resId);
+      const result = await db.select().from(schema.tables).where(eq(schema.tables.restaurantId, resId));
+      res.json(result);
+    } catch (err) {
+      console.error("Error fetching tables:", err);
+      res.status(500).json({ error: "Failed to fetch tables" });
+    }
   });
 
-  app.post("/api/tables", (req, res) => {
+  // API: Create custom Table
+  app.post("/api/tables", async (req, res) => {
+    const resId = getRestaurantId(req);
+    if (!resId) {
+      return res.status(400).json({ error: "Restaurant ID is required" });
+    }
     const { name, type } = req.body;
     if (!name) {
       return res.status(400).json({ error: "Table name is required" });
     }
-    const id = name.toUpperCase().replace(/\s+/g, '_');
-    const exists = dbTables.some(t => t.id === id);
-    if (exists) {
-      return res.status(400).json({ error: "Table already exists" });
-    }
-    const newTable: Table = {
-      id,
-      name,
-      type: type || 'General AC',
-      status: 'blank'
-    };
-    dbTables.push(newTable);
-    res.status(201).json(newTable);
-  });
-
-  // API: Menu items
-  app.get("/api/menu", (req, res) => {
-    res.json({
-      items: dbMenuItems,
-      categories: dbCategories,
-    });
-  });
-
-  app.post("/api/menu/toggle", (req, res) => {
-    const { id } = req.body;
-    const itemIdx = dbMenuItems.findIndex(item => item.id === id);
-    if (itemIdx === -1) {
-      return res.status(404).json({ error: "Item not found" });
-    }
-    dbMenuItems[itemIdx].available = !dbMenuItems[itemIdx].available;
-    res.json(dbMenuItems[itemIdx]);
-  });
-
-  // API: Expenses & Cashflows
-  app.get("/api/expenses", (req, res) => {
-    res.json(dbExpenses);
-  });
-
-  app.post("/api/expenses", (req, res) => {
-    const { category, amount, description } = req.body;
-    const newExpense: Expense = {
-      id: `exp_${Date.now()}`,
-      category,
-      amount: Number(amount),
-      description,
-      date: new Date().toISOString().split('T')[0]
-    };
-    dbExpenses.unshift(newExpense);
-
-    // Register out-cashflow
-    dbCashflows.push({
-      id: `cf_${Date.now()}`,
-      type: 'out',
-      amount: Number(amount),
-      description: `Expense: ${description} (${category})`,
-      source: 'expense',
-      date: newExpense.date
-    });
-
-    res.status(201).json(newExpense);
-  });
-
-  app.get("/api/cashflows", (req, res) => {
-    res.json(dbCashflows);
-  });
-
-  app.post("/api/cashflows", (req, res) => {
-    const { type, amount, description, source } = req.body;
-    const newCf: CashFlow = {
-      id: `cf_${Date.now()}`,
-      type,
-      amount: Number(amount),
-      description,
-      source: source || 'top_up',
-      date: new Date().toISOString().split('T')[0]
-    };
-    dbCashflows.unshift(newCf);
-    res.status(201).json(newCf);
-  });
-
-  // API: Reports & Analytical statistics
-  app.get("/api/reports/sales", (req, res) => {
-    // Top-selling items aggregation
-    const itemsCount: { [key: string]: { name: string; qty: number; revenue: number } } = {};
-    
-    dbOrders.forEach(o => {
-      // count all orders regardless of settle status to show popularity, or filter settled
-      o.items.forEach(item => {
-        if (!itemsCount[item.menuItemId]) {
-          itemsCount[item.menuItemId] = { name: item.name, qty: 0, revenue: 0 };
-        }
-        itemsCount[item.menuItemId].qty += item.quantity;
-        itemsCount[item.menuItemId].revenue += item.quantity * item.price;
-      });
-    });
-
-    const topSellingItems = Object.values(itemsCount)
-      .sort((a, b) => b.qty - a.qty)
-      .slice(0, 8);
-
-    // Payment method share
-    const paymentShare = { cash: 0, card: 0, due: 0 };
-    dbOrders.forEach(o => {
-      if (o.status === 'settled' && o.paymentMethod) {
-        paymentShare[o.paymentMethod] += o.total;
+    try {
+      const id = name.toUpperCase().replace(/\s+/g, '_') + `_${resId}`;
+      const existing = await db.select().from(schema.tables).where(and(eq(schema.tables.restaurantId, resId), eq(schema.tables.id, id)));
+      if (existing.length > 0) {
+        return res.status(400).json({ error: "Table already exists" });
       }
-    });
-
-    // Orders by category
-    const categoryShare: { [key: string]: number } = {};
-    dbOrders.forEach(o => {
-      o.items.forEach(item => {
-        const menuItem = dbMenuItems.find(mi => mi.id === item.menuItemId);
-        if (menuItem) {
-          const catName = dbCategories.find(c => c.id === menuItem.category)?.name || 'Other';
-          categoryShare[catName] = (categoryShare[catName] || 0) + (item.quantity * item.price);
-        }
-      });
-    });
-
-    res.json({
-      topSellingItems,
-      paymentShare,
-      categoryShare,
-      cashOnHand: dbCashflows.reduce((sum, cf) => cf.type === 'in' ? sum + cf.amount : sum - cf.amount, 0),
-      totalExpenses: dbExpenses.reduce((sum, e) => sum + e.amount, 0),
-    });
+      const newTable = {
+        id,
+        restaurantId: resId,
+        name,
+        type: type || 'General AC',
+        status: 'blank',
+        orderId: null,
+        amount: null,
+        minutesElapsed: 0
+      };
+      await db.insert(schema.tables).values(newTable);
+      res.status(201).json(newTable);
+    } catch (err) {
+      console.error("Error creating table:", err);
+      res.status(500).json({ error: "Failed to create table" });
+    }
   });
 
-  // Vite integration
+  // API: Update Table Status
+  app.put("/api/tables/:id", async (req, res) => {
+    const { id } = req.params;
+    const resId = getRestaurantId(req);
+    if (!resId) {
+      return res.status(400).json({ error: "Restaurant ID is required" });
+    }
+    const { status, amount, orderId } = req.body;
+    try {
+      await db.update(schema.tables)
+        .set({
+          status: status || undefined,
+          amount: amount !== undefined ? amount : undefined,
+          orderId: orderId !== undefined ? orderId : undefined
+        })
+        .where(and(eq(schema.tables.restaurantId, resId), eq(schema.tables.id, id)));
+      const fresh = await db.select().from(schema.tables).where(and(eq(schema.tables.restaurantId, resId), eq(schema.tables.id, id)));
+      res.json(fresh[0]);
+    } catch (err) {
+      console.error("Error updating table:", err);
+      res.status(500).json({ error: "Failed to update table" });
+    }
+  });
+
+  // API: Get Expenses
+  app.get("/api/expenses", async (req, res) => {
+    const resId = getRestaurantId(req);
+    if (!resId) {
+      return res.status(400).json({ error: "Restaurant ID is required" });
+    }
+    try {
+      const result = await db.select().from(schema.expenses).where(eq(schema.expenses.restaurantId, resId));
+      res.json(result);
+    } catch (err) {
+      console.error("Error fetching expenses:", err);
+      res.status(500).json({ error: "Failed to fetch expenses" });
+    }
+  });
+
+  // API: Log Expense
+  app.post("/api/expenses", async (req, res) => {
+    const resId = getRestaurantId(req);
+    if (!resId) {
+      return res.status(400).json({ error: "Restaurant ID is required" });
+    }
+    const { category, amount, description } = req.body;
+    try {
+      const expId = `exp_${Date.now()}`;
+      const dateStr = new Date().toISOString().split('T')[0];
+      const newExpense = {
+        id: expId,
+        restaurantId: resId,
+        category,
+        amount: Number(amount) || 0,
+        description: description || "",
+        date: dateStr
+      };
+      await db.insert(schema.expenses).values(newExpense);
+
+      // Record direct cash outflow
+      await db.insert(schema.cashflows).values({
+        id: `cf_${Date.now()}`,
+        restaurantId: resId,
+        type: 'out',
+        amount: Number(amount) || 0,
+        description: `Expense: ${description} (${category})`,
+        source: 'expense',
+        date: dateStr
+      });
+
+      res.status(201).json(newExpense);
+    } catch (err) {
+      console.error("Error creating expense:", err);
+      res.status(500).json({ error: "Failed to create expense" });
+    }
+  });
+
+  // API: Get Cashflows
+  app.get("/api/cashflows", async (req, res) => {
+    const resId = getRestaurantId(req);
+    if (!resId) {
+      return res.status(400).json({ error: "Restaurant ID is required" });
+    }
+    try {
+      const result = await db.select().from(schema.cashflows).where(eq(schema.cashflows.restaurantId, resId));
+      res.json(result);
+    } catch (err) {
+      console.error("Error fetching cashflows:", err);
+      res.status(500).json({ error: "Failed to fetch cashflows" });
+    }
+  });
+
+  // API: Create Cashflow adjustment
+  app.post("/api/cashflows", async (req, res) => {
+    const resId = getRestaurantId(req);
+    if (!resId) {
+      return res.status(400).json({ error: "Restaurant ID is required" });
+    }
+    const { type, amount, description, source } = req.body;
+    try {
+      const newCf = {
+        id: `cf_${Date.now()}`,
+        restaurantId: resId,
+        type,
+        amount: Number(amount) || 0,
+        description: description || "",
+        source: source || 'top_up',
+        date: new Date().toISOString().split('T')[0]
+      };
+      await db.insert(schema.cashflows).values(newCf);
+      res.status(201).json(newCf);
+    } catch (err) {
+      console.error("Error creating cashflow:", err);
+      res.status(500).json({ error: "Failed to create cashflow" });
+    }
+  });
+
+  // API: Reports and Performance Analytics
+  app.get("/api/reports/sales", async (req, res) => {
+    const resId = getRestaurantId(req);
+    if (!resId) {
+      return res.status(400).json({ error: "Restaurant ID is required" });
+    }
+    try {
+      const ordersResult = await db.select().from(schema.orders).where(eq(schema.orders.restaurantId, resId));
+      const expensesResult = await db.select().from(schema.expenses).where(eq(schema.expenses.restaurantId, resId));
+      const cashflowsResult = await db.select().from(schema.cashflows).where(eq(schema.cashflows.restaurantId, resId));
+      
+      const itemsResult = await db.select().from(schema.items).where(eq(schema.items.restaurantId, resId));
+      const categoriesResult = await db.select().from(schema.categories).where(eq(schema.categories.restaurantId, resId));
+
+      // Calculate top selling menu items
+      const itemsCount: { [key: string]: { name: string; qty: number; revenue: number } } = {};
+      ordersResult.forEach(o => {
+        const orderItems = o.items as any[];
+        if (Array.isArray(orderItems)) {
+          orderItems.forEach(item => {
+            const mId = String(item.menuItemId);
+            if (!itemsCount[mId]) {
+              itemsCount[mId] = { name: item.name, qty: 0, revenue: 0 };
+            }
+            itemsCount[mId].qty += item.quantity || 0;
+            itemsCount[mId].revenue += (item.quantity || 0) * (item.price || 0);
+          });
+        }
+      });
+
+      const topSellingItems = Object.values(itemsCount)
+        .sort((a, b) => b.qty - a.qty)
+        .slice(0, 8);
+
+      // Payment methods aggregates
+      const paymentShare = { cash: 0, card: 0, due: 0 };
+      ordersResult.forEach(o => {
+        if (o.status === 'settled' && o.paymentMethod) {
+          const pm = o.paymentMethod as 'cash' | 'card' | 'due';
+          if (paymentShare[pm] !== undefined) {
+            paymentShare[pm] += o.total;
+          }
+        }
+      });
+
+      // Segment sales revenue by product categories
+      const categoryShare: { [key: string]: number } = {};
+      ordersResult.forEach(o => {
+        const orderItems = o.items as any[];
+        if (Array.isArray(orderItems)) {
+          orderItems.forEach(item => {
+            const menuItem = itemsResult.find(mi => String(mi.id) === String(item.menuItemId));
+            if (menuItem) {
+              const cat = categoriesResult.find(c => c.id === menuItem.categoryId);
+              const catName = cat ? cat.name : 'Other';
+              categoryShare[catName] = (categoryShare[catName] || 0) + ((item.quantity || 0) * (item.price || 0));
+            }
+          });
+        }
+      });
+
+      res.json({
+        topSellingItems,
+        paymentShare,
+        categoryShare,
+        cashOnHand: cashflowsResult.reduce((sum, cf) => cf.type === 'in' ? sum + cf.amount : sum - cf.amount, 0),
+        totalExpenses: expensesResult.reduce((sum, e) => sum + e.amount, 0)
+      });
+    } catch (err) {
+      console.error("Error compiling reports:", err);
+      res.status(500).json({ error: "Failed to compile analytical reports" });
+    }
+  });
+
+  // Fallback endpoint for legacy menu loading without a restaurantId context
+  app.get("/api/menu", (req, res) => {
+    res.json({ items: [], categories: [] });
+  });
+
+  // Legacy toggler fallback
+  app.post("/api/menu/toggle", async (req, res) => {
+    const { id } = req.body;
+    try {
+      const existing = await db.select().from(schema.items).where(eq(schema.items.id, parseInt(id)));
+      if (existing.length === 0) {
+        return res.status(404).json({ error: "Item not found" });
+      }
+      const item = existing[0];
+      const newStatus = !item.available;
+      await db.update(schema.items).set({ available: newStatus }).where(eq(schema.items.id, parseInt(id)));
+      res.json({ ...item, available: newStatus });
+    } catch (err) {
+      console.error("Error toggling item availability:", err);
+      res.status(500).json({ error: "Failed to toggle status" });
+    }
+  });
+
+  // Vite Assets and Single Page Application routing Integration
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -559,7 +929,6 @@ async function startServer() {
   app.get("/register", (req, res) => {
     res.sendFile(path.join(process.cwd(), "index.html"));
   });
-
 
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Restaurant Management Server started at http://localhost:${PORT}`);

@@ -8,6 +8,7 @@ import OperationsView from './components/OperationsView';
 import ReportsView from './components/ReportsView';
 import LoginPortal from './components/LoginPortal';
 import RegisterPortal from './components/RegisterPortal';
+import { apiFetch, safeFetchJson } from './lib/api';
 
 import { Order, Table, MenuItem, Category, Expense, CashFlow, OrderType, PaymentMethod, OrderItem, Customer, RestaurantDetails, RestaurantRecord } from './types';
 
@@ -34,51 +35,34 @@ export default function App() {
     name: "SHRI DEVI RESTRO",
     kotName: "SHRI DEVI KOT",
     tagline: "SHRI DEVI SYSTEMS",
-    gstin: "27SHRIDEVI9481R1Z2",
-    address: "Main Road, Near Bus Stand",
-    phone: "+91 98765 43210",
-    email: "support@shridevirestro.com"
+    gstin: "27SHRIDEVI9481R1Z2"
   });
   const [restaurantHistory, setRestaurantHistory] = useState<RestaurantRecord[]>([]);
-  const [restaurantId, setRestaurantId] = useState<string | null>(null);
+  const [restaurantId, setRestaurantId] = useState<string | null>(() => {
+    return localStorage.getItem('restaurantId');
+  });
   
   const [selectedTableId, setSelectedTableId] = useState<string | undefined>(undefined);
  
   // Load all initial terminal state on start
   const fetchState = async (resId?: string) => {
-    const fetchJson = async (url: string) => {
-      try {
-        const res = await fetch(url);
-        if (!res.ok) {
-          const text = await res.text();
-          console.error(`Fetch failed for ${url} (Status: ${res.status}):`, text.substring(0, 200));
-          return null;
-        }
-        const contentType = res.headers.get("content-type") || "";
-        if (!contentType.includes("application/json")) {
-          const text = await res.text();
-          console.error(`Fetch returned non-JSON for ${url} (Content-Type: ${contentType}):`, text.substring(0, 200));
-          return null;
-        }
-        return await res.json();
-      } catch (err) {
-        console.error(`Network/Parsing error for ${url}:`, err);
-        return null;
-      }
-    };
+    const activeResId = resId || restaurantId || localStorage.getItem('restaurantId');
+    if (!activeResId) {
+      return;
+    }
 
     try {
       // 1. Fetch dashboard stats, orders & tables
-      const dashData = await fetchJson('/api/dashboard');
+      const dashData = await safeFetchJson('/api/dashboard');
       if (dashData) {
         setOrders(dashData.orders || []);
         setTables(dashData.tables || []);
       }
  
       // 2. Fetch menu items & categories
-      if (resId) {
-        const items = await fetchJson(`/api/items/${resId}`);
-        const categories = await fetchJson(`/api/categories/${resId}`);
+      if (activeResId) {
+        const items = await safeFetchJson(`/api/items/${activeResId}`);
+        const categories = await safeFetchJson(`/api/categories/${activeResId}`);
         if (items && categories) {
           const mappedItems: MenuItem[] = items.map((i: any) => ({
             id: i.id?.toString() || '',
@@ -92,7 +76,7 @@ export default function App() {
           setCategories(categories.map((c: any) => ({ ...c, id: c.id?.toString() || '' })));
         }
       } else {
-        const menuData = await fetchJson('/api/menu');
+        const menuData = await safeFetchJson('/api/menu');
         if (menuData) {
           setMenuItems(menuData.items || []);
           setCategories(menuData.categories || []);
@@ -100,47 +84,47 @@ export default function App() {
       }
  
       // 3. Fetch expenses
-      const expData = await fetchJson('/api/expenses');
+      const expData = await safeFetchJson('/api/expenses');
       if (expData) {
         setExpenses(expData);
       }
  
       // 4. Fetch cashflows
-      const cfData = await fetchJson('/api/cashflows');
+      const cfData = await safeFetchJson('/api/cashflows');
       if (cfData) {
         setCashflows(cfData);
       }
  
       // 5. Fetch restaurant details
-      const restData = await fetchJson('/api/restaurant');
+      const restData = await safeFetchJson('/api/restaurant');
       if (restData) {
         setRestaurantDetails(restData);
       }
  
       // 6. Fetch restaurant config history
-      const historyData = await fetchJson('/api/restaurant/history');
+      const historyData = await safeFetchJson('/api/restaurant/history');
       if (historyData) {
         setRestaurantHistory(historyData);
       }
     } catch (err) {
-      console.error("Error synchronizing POS local terminal state:", err);
+      console.warn("Error synchronizing POS local terminal state:", err);
     }
   };
  
   const handleUpdateRestaurantDetails = async (updated: RestaurantDetails) => {
     try {
-      const response = await fetch('/api/restaurant', {
+      const response = await apiFetch('/api/restaurant', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updated)
       });
-      if (response.ok) {
+      if (response.ok && response.headers.get("content-type")?.includes("application/json")) {
         const data = await response.json();
         setRestaurantDetails(data);
         
         // Also refresh history
-        const hRes = await fetch('/api/restaurant/history');
-        if (hRes.ok) {
+        const hRes = await apiFetch('/api/restaurant/history');
+        if (hRes.ok && hRes.headers.get("content-type")?.includes("application/json")) {
           const hData = await hRes.json();
           setRestaurantHistory(hData);
         }
@@ -152,12 +136,12 @@ export default function App() {
 
   const handleActivateRestaurantDetails = async (id: string) => {
     try {
-      const response = await fetch('/api/restaurant/activate', {
+      const response = await apiFetch('/api/restaurant/activate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id })
       });
-      if (response.ok) {
+      if (response.ok && response.headers.get("content-type")?.includes("application/json")) {
         const data = await response.json();
         setRestaurantDetails(data.active);
         setRestaurantHistory(data.list);
@@ -169,14 +153,15 @@ export default function App() {
 
   const handleDeleteRestaurantDetails = async (id: string) => {
     try {
-      const response = await fetch(`/api/restaurant/history/${id}`, {
+      const response = await apiFetch(`/api/restaurant/history/${id}`, {
         method: 'DELETE'
       });
-      if (response.ok) {
+      const contentType = response.headers.get("content-type") || "";
+      if (response.ok && contentType.includes("application/json")) {
         const data = await response.json();
         setRestaurantDetails(data.active);
         setRestaurantHistory(data.list);
-      } else {
+      } else if (contentType.includes("application/json")) {
         const errData = await response.json();
         alert(errData.error || "Failed to delete record");
       }
@@ -187,6 +172,10 @@ export default function App() {
 
   useEffect(() => {
     fetchState(restaurantId || undefined);
+    const interval = setInterval(() => {
+      fetchState(restaurantId || undefined);
+    }, 10000); // Poll every 10 seconds to keep table times/statuses in perfect real-time sync
+    return () => clearInterval(interval);
   }, [restaurantId]);
 
   // Handlers for POS actions
@@ -217,7 +206,7 @@ export default function App() {
     isKotOnly?: boolean;
   }) => {
     try {
-      const response = await fetch('/api/orders', {
+      const response = await apiFetch('/api/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newOrder)
@@ -232,7 +221,7 @@ export default function App() {
 
   const handleUpdateOrderStatus = async (orderId: string, status: 'ready' | 'settled', paymentMethod?: PaymentMethod) => {
     try {
-      const response = await fetch(`/api/orders/${orderId}`, {
+      const response = await apiFetch(`/api/orders/${orderId}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status, paymentMethod })
@@ -247,7 +236,7 @@ export default function App() {
 
   const handleToggleMenuItem = async (id: string) => {
     try {
-      const response = await fetch('/api/menu/toggle', {
+      const response = await apiFetch('/api/menu/toggle', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id })
@@ -262,7 +251,7 @@ export default function App() {
 
   const handleAddExpense = async (newExp: { category: string; amount: number; description: string }) => {
     try {
-      const response = await fetch('/api/expenses', {
+      const response = await apiFetch('/api/expenses', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newExp)
@@ -277,7 +266,7 @@ export default function App() {
 
   const handleAddCashflow = async (newCf: { type: 'in' | 'out'; amount: number; description: string; source: string }) => {
     try {
-      const response = await fetch('/api/cashflows', {
+      const response = await apiFetch('/api/cashflows', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newCf)
@@ -292,7 +281,7 @@ export default function App() {
 
   const handleAddTable = async (name: string, type: string) => {
     try {
-      const response = await fetch('/api/tables', {
+      const response = await apiFetch('/api/tables', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name, type })
@@ -301,8 +290,13 @@ export default function App() {
         await fetchState(restaurantId || undefined);
         alert(`Table ${name} added onto the ${type} grid layout.`);
       } else {
-        const errData = await response.json();
-        alert(`Error adding table: ${errData.error || 'Unknown error'}`);
+        const contentType = response.headers.get("content-type") || "";
+        if (contentType.includes("application/json")) {
+          const errData = await response.json();
+          alert(`Error adding table: ${errData.error || 'Unknown error'}`);
+        } else {
+          alert(`Error adding table: Server returned status ${response.status}`);
+        }
       }
     } catch (err) {
       console.error("Failed to add table on backend:", err);
@@ -333,16 +327,24 @@ export default function App() {
       {window.location.pathname === '/register' ? (
         <RegisterPortal />
       ) : !restaurantId ? (
-        <LoginPortal onLogin={(rId) => setRestaurantId(rId)} />
+        <LoginPortal onLogin={(rId) => {
+          localStorage.setItem('restaurantId', rId);
+          setRestaurantId(rId);
+        }} />
       ) : (
         <>
           {/* Header bar */}
           <Header
             onNewOrder={handleNewOrder}
             onNavigate={handleNavigate}
-            onLogout={() => setRestaurantId(null)}
+            onLogout={() => {
+              localStorage.removeItem('restaurantId');
+              setRestaurantId(null);
+            }}
             currentView={currentView}
-            totalOrders={orders.length}
+            totalOrders={orders.filter(o => o.status !== 'settled').length}
+            preparingCount={orders.filter(o => o.status === 'pending').length}
+            readyCount={orders.filter(o => o.status === 'ready').length}
             onSearchBill={handleSearchBill}
             onSearchKot={handleSearchKot}
             onToggleSidebar={() => setSidebarOpen(true)}
@@ -359,7 +361,7 @@ export default function App() {
           />
 
           {/* Main Screen Layout Container */}
-          <main className="flex-1 flex overflow-hidden">
+          <main className="flex-1 flex overflow-hidden min-w-0 w-full relative">
             {currentView === 'live' && (
               <LiveView
                 orders={orders}
@@ -387,6 +389,7 @@ export default function App() {
                 onSaveOrder={handleSaveOrder}
                 onCancel={() => handleNavigate('live')}
                 restaurantDetails={restaurantDetails}
+                tables={tables}
               />
             )}
 
@@ -414,6 +417,7 @@ export default function App() {
             {currentView === 'reports' && (
               <ReportsView
                 onRefresh={fetchState}
+                restaurantId={restaurantId || ''}
               />
             )}
           </main>

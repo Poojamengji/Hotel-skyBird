@@ -2,6 +2,11 @@
 
 @media print {
   /* 1. Global Print Reset to support thermal receipt rolls cleanly */
+  @page {
+    size: 80mm auto;
+    margin: 0 !important;
+  }
+
   html, body {
     margin: 0 !important;
     padding: 0 !important;
@@ -63,10 +68,20 @@
     max-height: none !important;
     overflow: visible !important;
     border: none !important;
-    padding: 12px !important;
+    padding: 4px 10px !important;
     margin: 0 !important;
     box-shadow: none !important;
     background: #ffffff !important;
+  }
+
+  /* Reduce gaps in print headers */
+  .printable-receipt div,
+  .printable-receipt h2,
+  .printable-receipt h4 {
+    margin-top: 2px !important;
+    margin-bottom: 2px !important;
+    padding-top: 2px !important;
+    padding-bottom: 2px !important;
   }
 
   /* 6. Hide background decoration lines or wavy cuts inside the receipt during printing */

@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import logoImg from '../assets/images/mengji_bird_logo_1784280274457.jpg';
-import { MenuItem, Category, OrderItem, Customer, OrderType, PaymentMethod, RestaurantDetails, Order } from '../types';
+import { MenuItem, Category, OrderItem, Customer, OrderType, PaymentMethod, RestaurantDetails, Order, Table } from '../types';
 
 interface BillingScreenProps {
   categories: Category[];
@@ -38,9 +38,10 @@ interface BillingScreenProps {
     complimentary?: boolean;
     paymentMethod: PaymentMethod;
     isKotOnly?: boolean;
-  }) => void;
+  }) => void | Promise<any>;
   onCancel: () => void;
   restaurantDetails?: RestaurantDetails;
+  tables?: Table[];
 }
 
 export default function BillingScreen({
@@ -50,7 +51,8 @@ export default function BillingScreen({
   orders,
   onSaveOrder,
   onCancel,
-  restaurantDetails
+  restaurantDetails,
+  tables
 }: BillingScreenProps) {
   // Tabs and general configs
   const [orderType, setOrderType] = useState<OrderType>('dine_in');
@@ -93,11 +95,98 @@ export default function BillingScreen({
   // Print modal states
   const [printModalOpen, setPrintModalOpen] = useState(false);
   const [isPrintingEffect, setIsPrintingEffect] = useState(false);
+  const [copiedText, setCopiedText] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+
+  const getReceiptText = (order: any, details: any) => {
+    const line = "--------------------------------\n";
+    const dLine = "================================\n";
+    let txt = "";
+    const tableObj = tables?.find(t => t.id === order.tableId);
+    const tableStr = tableObj ? `${tableObj.name} (${tableObj.type})` : (order.tableId || "N/A");
+
+    if (order.isKotOnly) {
+      txt += dLine;
+      txt += `${(details?.kotName || "KITCHEN ORDER TICKET").toUpperCase()}\n`;
+      txt += `KOT ONLY\n`;
+      txt += dLine;
+      txt += `DATE: ${order.dateStr || new Date().toLocaleDateString('en-IN')}\n`;
+      txt += `KOT NO: ${order.kotNumber}\n`;
+      txt += `TIME: ${order.timeStr}\n`;
+      txt += `TABLE: ${tableStr}\n`;
+      txt += line;
+      txt += `ITEMS:\n`;
+      order.items.forEach((item: any) => {
+        txt += `- ${item.name} x ${item.quantity}\n`;
+      });
+      txt += dLine;
+    } else {
+      txt += dLine;
+      txt += `${(details?.name || "RESTAURANT").toUpperCase()}\n`;
+      if (details?.gstin) txt += `GSTIN: ${details.gstin}\n`;
+      txt += dLine;
+      txt += `BILL NO: ${order.billNumber}\n`;
+      txt += `DATE: ${order.dateStr || new Date().toLocaleDateString('en-IN')}\n`;
+      txt += `TABLE: ${tableStr}\n`;
+      txt += `TIME: ${order.timeStr}\n`;
+      txt += `CUSTOMER: ${order.customer?.name || "Guest"}\n`;
+      if (order.customer?.mobile) {
+        txt += `MOBILE: ${order.customer.mobile}\n`;
+      }
+      txt += line;
+      txt += `Item Name          Qty   Price   Total\n`;
+      txt += line;
+      order.items.forEach((item: any) => {
+        const name = item.name.padEnd(18).substring(0, 18);
+        const qty = String(item.quantity).padStart(3);
+        const price = String(item.price).padStart(5);
+        const tot = String(item.quantity * item.price).padStart(6);
+        txt += `${name} ${qty}  ${price}  ${tot}\n`;
+      });
+      txt += line;
+      txt += `SUBTOTAL: ₹${order.subtotal || order.total}\n`;
+      if (order.complimentary) {
+        txt += `DISCOUNT: ₹${order.total} (Complimentary)\n`;
+        txt += `GRAND TOTAL: ₹0\n`;
+      } else {
+        txt += `GRAND TOTAL: ₹${order.total}\n`;
+      }
+      txt += `PAYMENT: ${order.paymentMethod?.toUpperCase() || "CASH"}\n`;
+      txt += dLine;
+    }
+    return txt;
+  };
+
+  const handleCopyReceipt = () => {
+    if (!printedOrder) return;
+    const txt = getReceiptText(printedOrder, restaurantDetails);
+    navigator.clipboard.writeText(txt).then(() => {
+      setCopiedText(true);
+      setTimeout(() => setCopiedText(false), 2000);
+    }).catch(err => {
+      console.error("Failed to copy receipt text:", err);
+    });
+  };
+
+  const handleSafePrint = () => {
+    setIsPrintingEffect(true);
+    try {
+      window.print();
+    } catch (err) {
+      console.error("Print command failed:", err);
+      alert("Printing is restricted inside the AI Studio sandboxed preview frame. Please click 'Open POS in New Tab' to print directly to your thermal printer!");
+    }
+    setTimeout(() => {
+      setIsPrintingEffect(false);
+    }, 1500);
+  };
+
   const [printedOrder, setPrintedOrder] = useState<{
     billNumber: string;
     kotNumber: string;
     type: OrderType;
     tableId?: string;
+    tableType?: string;
     customer?: Customer;
     items: OrderItem[];
     subtotal: number;
@@ -154,8 +243,8 @@ export default function BillingScreen({
     if (activeOrder && activeOrder.items && activeOrder.items.length > 0) {
       setCart(activeOrder.items);
       if (activeOrder.customer) {
-        setMobile(activeOrder.customer.mobile || '');
-        setName(activeOrder.customer.name || '');
+        setMobile(activeOrder.customer.mobile === '9999999999' ? '' : (activeOrder.customer.mobile || ''));
+        setName(activeOrder.customer.name === 'Guest Client' ? '' : (activeOrder.customer.name || ''));
         setAddress(activeOrder.customer.address || '');
         setLocality(activeOrder.customer.locality || '');
       } else {
@@ -213,13 +302,7 @@ export default function BillingScreen({
       }
     });
 
-    if (e) {
-      const arrowId = Date.now() + Math.random();
-      setFlyingArrows(prev => [...prev, { id: arrowId, x: e.clientX, y: e.clientY }]);
-      setTimeout(() => {
-        setFlyingArrows(prev => prev.filter(a => a.id !== arrowId));
-      }, 700);
-    }
+    // Flying arrows animation removed to keep the interface simple and quiet
   };
 
   const updateQuantity = (menuItemId: string, change: number) => {
@@ -241,9 +324,9 @@ export default function BillingScreen({
     // category filter
     if (item.category !== activeCategory) return false;
     // item search
-    if (itemSearch && !item.name.toLowerCase().includes(itemSearch.toLowerCase())) return false;
+    if (itemSearch && !(item.name || '').toLowerCase().includes(itemSearch.toLowerCase())) return false;
     // shortcode lookup
-    if (shortCodeSearch && !item.shortCode.toLowerCase().includes(shortCodeSearch.toLowerCase())) return false;
+    if (shortCodeSearch && !(item.shortCode || '').toLowerCase().includes(shortCodeSearch.toLowerCase())) return false;
     return true;
   });
 
@@ -251,29 +334,36 @@ export default function BillingScreen({
   const cartSubtotal = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
   const cartTotal = complimentary ? 0 : cartSubtotal;
 
-  const handleCheckout = (isPrint = false, isKotOnly = false) => {
+  const handleCheckout = async (isPrint = false, isKotOnly = false) => {
+    if (isSaving) return;
     if (cart.length === 0) {
       alert("Billing cart is empty! Please select items first.");
       return;
     }
 
+    setIsSaving(true);
+
     const customerDetails: Customer = {
-      mobile: mobile || '9999999999',
-      name: name || 'Guest Client',
+      mobile: mobile || '',
+      name: name || '',
       address: address || undefined,
       locality: locality || undefined
     };
 
-    onSaveOrder({
-      type: orderType,
-      tableId: orderType === 'dine_in' ? selectedTableId : undefined,
-      customer: customerDetails,
-      items: cart,
-      total: cartTotal,
-      complimentary,
-      paymentMethod,
-      isKotOnly
-    });
+    try {
+      await onSaveOrder({
+        type: orderType,
+        tableId: orderType === 'dine_in' ? selectedTableId : undefined,
+        customer: customerDetails,
+        items: cart,
+        total: cartTotal,
+        complimentary,
+        paymentMethod,
+        isKotOnly
+      });
+    } catch (err) {
+      console.error("Error saving order:", err);
+    }
 
     // Capture the state for the gorgeous Receipt Print Modal
     const randBill = String(Math.floor(Math.random() * 880) + 120);
@@ -282,11 +372,15 @@ export default function BillingScreen({
     const dateStr = now.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
     const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
+    const tableObj = tables?.find(t => t.id === (orderType === 'dine_in' ? selectedTableId : undefined));
+    const tableType = tableObj?.type;
+
     setPrintedOrder({
       billNumber: randBill,
       kotNumber: randKot,
       type: orderType,
       tableId: orderType === 'dine_in' ? selectedTableId : undefined,
+      tableType: tableType,
       customer: customerDetails,
       items: [...cart],
       subtotal: cartSubtotal,
@@ -308,10 +402,11 @@ export default function BillingScreen({
     setAddress('');
     setLocality('');
     setMobileActiveTab('items');
+    setIsSaving(false);
   };
 
   return (
-    <div className="flex-1 bg-white flex flex-col md:flex-row select-none overflow-hidden h-[calc(100vh-3.5rem)] relative font-sans">
+    <div className="flex-1 bg-white flex flex-col md:flex-row select-none overflow-hidden h-[calc(100vh-3.5rem)] relative font-sans min-w-0 w-full">
       
       {/* MOBILE ONLY TAB NAVIGATION */}
       <div className="md:hidden shrink-0 bg-white border-b border-gray-200 flex p-1 z-30">
@@ -394,27 +489,21 @@ export default function BillingScreen({
         </div>
 
         {/* Item Selection Grid */}
-        <div className="flex-1 overflow-y-auto grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3.5 pb-20 md:pb-4">
+        <div className="flex-1 overflow-y-auto grid grid-cols-[repeat(auto-fill,minmax(110px,1fr))] content-start gap-3.5 pb-20 md:pb-4">
           {filteredItems.map((item) => {
-            const isAdded = cart.some(ci => ci.menuItemId === item.id);
             return (
               <button
                 key={item.id}
                 onClick={(e) => addToCart(item, e)}
                 disabled={!item.available}
-                className={`h-24 p-3 rounded-lg border flex flex-col justify-between text-left transition-transform active:scale-[0.98] relative shadow-sm
+                className={`h-24 p-3 rounded-lg border flex flex-col justify-between text-left transition-all active:scale-[0.98] relative shadow-sm
                   ${!item.available
                     ? 'bg-gray-200 border-gray-300 text-gray-400 cursor-not-allowed opacity-60'
-                    : isAdded
-                      ? 'bg-amber-50 border-amber-400 text-gray-900 ring-2 ring-amber-400'
-                      : 'bg-white border-gray-200 hover:border-gray-300 text-gray-800 hover:shadow-md'
+                    : 'bg-white border-gray-200 hover:border-gray-300 text-gray-800 hover:shadow-md'
                   }`}
               >
-                <div>
-                  <span className="text-[10px] bg-gray-100 text-gray-500 font-mono font-bold px-1 py-0.5 rounded uppercase">
-                    {item.shortCode}
-                  </span>
-                  <h4 className="text-xs font-bold leading-tight mt-1 truncate w-full">{item.name}</h4>
+                <div className="flex-1 overflow-hidden">
+                  <h4 className="text-xs font-bold leading-tight mt-1 line-clamp-3 text-ellipsis">{item.name}</h4>
                 </div>
                 <div className="flex items-center justify-between w-full border-t border-gray-100 pt-1.5 mt-1">
                   <span className="text-xs font-extrabold text-[#013a63]">₹{item.price}</span>
@@ -779,33 +868,37 @@ export default function BillingScreen({
             {/* Save Buttons */}
             <button
               onClick={() => handleCheckout(false, false)}
-              className="bg-emerald-600 text-white hover:bg-emerald-700 py-2.5 rounded-lg text-center transition-transform active:scale-95 shadow-sm"
+              disabled={isSaving}
+              className="bg-emerald-600 text-white hover:bg-emerald-700 py-2.5 rounded-lg text-center transition-all active:scale-95 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              Save Order
+              {isSaving ? "Saving..." : "Save Order"}
             </button>
 
             <button
               onClick={() => handleCheckout(true, false)}
-              className="bg-[#013a63] text-white hover:bg-[#012a4a] py-2.5 rounded-lg text-center transition-transform active:scale-95 shadow-sm flex items-center justify-center space-x-1"
+              disabled={isSaving}
+              className="bg-[#013a63] text-white hover:bg-[#012a4a] py-2.5 rounded-lg text-center transition-all active:scale-95 shadow-sm flex items-center justify-center space-x-1 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Printer className="w-3.5 h-3.5" />
-              <span>Save & Print</span>
+              <span>{isSaving ? "Saving..." : "Save & Print"}</span>
             </button>
 
             {/* KOT Buttons */}
             <button
               onClick={() => handleCheckout(false, true)}
-              className="bg-gray-800 text-white hover:bg-gray-900 py-2.5 rounded-lg text-center transition-transform active:scale-95 shadow-sm"
+              disabled={isSaving}
+              className="bg-gray-800 text-white hover:bg-gray-900 py-2.5 rounded-lg text-center transition-all active:scale-95 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              KOT Only
+              {isSaving ? "Saving..." : "KOT Only"}
             </button>
 
             <button
               onClick={() => handleCheckout(true, true)}
-              className="bg-blue-600 text-white hover:bg-blue-700 py-2.5 rounded-lg text-center transition-transform active:scale-95 shadow-sm flex items-center justify-center space-x-1"
+              disabled={isSaving}
+              className="bg-blue-600 text-white hover:bg-blue-700 py-2.5 rounded-lg text-center transition-all active:scale-95 shadow-sm flex items-center justify-center space-x-1 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Printer className="w-3.5 h-3.5" />
-              <span>KOT & Print</span>
+              <span>{isSaving ? "Saving..." : "KOT & Print"}</span>
             </button>
           </div>
 
@@ -874,12 +967,13 @@ export default function BillingScreen({
                 </div>
               ) : (
                 <div className="text-center space-y-1.5 pb-2 font-mono">
-                  <h2 className="text-base font-bold text-gray-950 tracking-wide uppercase">{restaurantDetails?.name || "Hotel Ashoka Palace"}</h2>
-                  <p className="text-[12px] text-gray-700 leading-snug">{restaurantDetails?.address || "K.K Nagar Humanbad Road KALAB"}</p>
+                  <h2 className="text-base font-bold text-gray-950 tracking-wide uppercase">{restaurantDetails?.name || "RESTAURANT"}</h2>
                   
-                  <div className="text-[12px] text-gray-700">
-                    <span>GSTIN : {restaurantDetails?.gstin || "27SKYBIRD9481R1Z2"}</span>
-                  </div>
+                  {restaurantDetails?.gstin && (
+                    <div className="text-[12px] text-gray-700">
+                      <span>GSTIN : {restaurantDetails.gstin}</span>
+                    </div>
+                  )}
                   
                   <div className="font-bold text-[13px] tracking-widest text-gray-900 pt-0.5 uppercase">
                     {printedOrder.paymentMethod ? `${printedOrder.paymentMethod.toUpperCase()} - BILL` : "CASH - BILL"}
@@ -891,7 +985,7 @@ export default function BillingScreen({
               <div className="py-2.5 border-t border-gray-400 space-y-1 text-[12px]">
                 {printedOrder.isKotOnly ? (
                   <div className="flex justify-between items-center font-bold text-gray-900 border-y border-dashed border-gray-200 py-1.5 my-1">
-                    <span className="font-medium text-gray-600">DATE: {printedOrder.dateStr}</span>
+                    <span className="font-medium text-gray-600">DATE: {printedOrder.dateStr || new Date(printedOrder.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
                     <span className="text-red-900 text-[13px] font-black">KOT: {printedOrder.kotNumber}</span>
                     <span className="font-medium text-gray-600">TIME: {printedOrder.timeStr}</span>
                   </div>
@@ -899,8 +993,8 @@ export default function BillingScreen({
                   <>
                     <div className="grid grid-cols-2 text-gray-900 leading-relaxed font-medium">
                       <div className="flex justify-start">Bill No : {printedOrder.billNumber}</div>
-                      <div className="text-right">DATE :{printedOrder.dateStr}</div>
-                      <div className="flex justify-start">TB No :{printedOrder.tableId || "533"}</div>
+                      <div className="text-right">DATE :{printedOrder.dateStr || new Date(printedOrder.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</div>
+                      <div className="flex justify-start">Table : {printedOrder.tableId ? `${printedOrder.tableId} ${printedOrder.tableType ? `(${printedOrder.tableType})` : ''}` : "N/A"}</div>
                       <div className="text-right">Time : {printedOrder.timeStr}</div>
                     </div>
                   </>
@@ -909,8 +1003,17 @@ export default function BillingScreen({
                 {/* Dotted separator above customer details as requested */}
                 <div className="border-t border-dashed border-gray-400 my-1.5"></div>
                 
-                <div className="text-gray-900 text-[14px] font-bold">
-                  <span>CUSTOMER: {printedOrder.customer?.name || 'Guest Client'}</span>
+                <div className="text-gray-900 space-y-1">
+                  <div className="text-[13px] font-bold">CUSTOMER: {printedOrder.customer?.name || 'Guest Client'}</div>
+                  {printedOrder.customer?.mobile && (
+                    <div className="text-[11px] text-gray-700 font-mono">Mob: {printedOrder.customer.mobile}</div>
+                  )}
+                  {printedOrder.tableId && (
+                    <div className="text-[11px] font-bold text-slate-800 bg-amber-50 border border-amber-200/60 px-2 py-0.5 rounded inline-block mt-0.5">
+                      <span>Table No: {printedOrder.tableId}</span>
+                      {printedOrder.tableType && <span className="ml-2 text-slate-500 font-normal">({printedOrder.tableType})</span>}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -995,21 +1098,14 @@ export default function BillingScreen({
               ) : null}
 
               {/* Payment Method / Footer info */}
-              <div className="pt-3 text-center space-y-1 text-[11px] border-t border-dashed border-gray-450">
-                {!printedOrder.isKotOnly && (
-                  <>
-                    <p className="text-gray-500 font-medium">THANK YOU FOR YOUR VISIT</p>
-                    <p className="text-gray-400 text-[10px]">SYSTEM BY {restaurantDetails?.name || "SHRI DEVI RESTRO"}</p>
-                    <p className="font-bold text-[11px] tracking-wider text-gray-500">=== VISIT AGAIN ===</p>
-                  </>
-                )}
+              <div className="pt-1 text-center space-y-1 text-[11px] border-t border-dashed border-gray-450">
               </div>
 
               {/* Paper Bottom simulation */}
               <div className="absolute bottom-0 left-0 right-0 h-1 bg-gradient-to-t from-gray-300 to-transparent"></div>
             </div>
 
-            {/* Simulated hardware state or real browser printing buttons */}
+             {/* Simulated hardware state or real browser printing buttons */}
             <div className="mt-5 space-y-3.5">
               {/* PRINT TROUBLESHOOTING BANNER */}
               <div className="bg-amber-500/10 border border-amber-500/30 rounded-lg p-3 text-[11px] text-amber-200 space-y-1.5 no-print">
@@ -1018,10 +1114,20 @@ export default function BillingScreen({
                   <span className="text-amber-400">ASSIGNED POS PRINTER: "{restaurantDetails?.printerName || "XP-80 Thermal POS"}"</span>
                 </p>
                 <p className="leading-relaxed">
-                  If the print dialog does not open, click the <strong className="text-white">"Open in new tab"</strong> button at the top-right corner of the screen. Browsers block print commands inside preview frames (iframes).
+                  If the print dialog does not open, click the button below to open the application in a new browser tab. Browsers block print actions inside preview iframes.
                 </p>
+                <div className="pt-1">
+                  <a 
+                    href={window.location.href} 
+                    target="_blank" 
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center space-x-1 px-2.5 py-1 bg-amber-500 hover:bg-amber-400 text-gray-900 rounded font-bold transition-all text-[10px]"
+                  >
+                    <span>Open POS in New Tab to Print</span>
+                  </a>
+                </div>
                 <p className="text-[10px] text-gray-300">
-                  Tip: In the print dialog, change your destination printer to <strong className="text-white">"{restaurantDetails?.printerName || "XP-80 Thermal POS"}"</strong> and set <strong className="text-white">Margins to "None"</strong>!
+                  Tip: In the print dialog, select <strong className="text-white">"{restaurantDetails?.printerName || "XP-80 Thermal POS"}"</strong> and set <strong className="text-white">Margins to "None"</strong>.
                 </p>
               </div>
 
@@ -1030,30 +1136,40 @@ export default function BillingScreen({
                   Sending escape bytes to thermal printer... Please wait
                 </div>
               ) : (
-                <div className="flex space-x-2 text-xs font-bold no-print">
-                  <button 
-                    onClick={() => {
-                      setIsPrintingEffect(true);
-                      // Trigger real print dialogue so it actually prints to their connected thermal printer!
-                      window.print();
-                      setTimeout(() => {
-                        setIsPrintingEffect(false);
-                      }, 2000);
-                    }}
-                    className="flex-1 py-3 bg-amber-500 text-gray-900 rounded-lg hover:bg-amber-400 transition-colors flex items-center justify-center space-x-2 font-black"
-                  >
-                    <Printer className="w-4 h-4 text-gray-900" />
-                    <span>Print Bill / Receipt</span>
-                  </button>
+                <div className="flex flex-col space-y-2 no-print">
+                  <div className="flex space-x-2 text-xs font-bold">
+                    <button 
+                      onClick={handleSafePrint}
+                      className="flex-1 py-3 bg-amber-500 text-gray-900 rounded-lg hover:bg-amber-400 transition-colors flex items-center justify-center space-x-2 font-black"
+                    >
+                      <Printer className="w-4 h-4 text-gray-900" />
+                      <span>Print Bill / Receipt</span>
+                    </button>
+
+                    <button 
+                      onClick={handleSafePrint}
+                      className="py-3 px-4 bg-gray-800 hover:bg-gray-700 text-white rounded-lg transition-colors font-black"
+                      title="Real Paper Print"
+                    >
+                      <span>Browser Print</span>
+                    </button>
+                  </div>
 
                   <button 
-                    onClick={() => {
-                      window.print();
-                    }}
-                    className="py-3 px-4 bg-gray-800 hover:bg-gray-700 text-white rounded-lg transition-colors font-black"
-                    title="Real Paper Print"
+                    onClick={handleCopyReceipt}
+                    className="w-full py-2.5 bg-gray-850 hover:bg-gray-800 border border-gray-700 text-gray-200 rounded-lg transition-colors flex items-center justify-center space-x-2 text-xs font-bold"
                   >
-                    <span>Browser Print</span>
+                    {copiedText ? (
+                      <>
+                        <Check className="w-4 h-4 text-green-400" />
+                        <span className="text-green-400">Copied to Clipboard!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Share2 className="w-4 h-4 text-amber-400" />
+                        <span>Copy Text Receipt for WhatsApp</span>
+                      </>
+                    )}
                   </button>
                 </div>
               )}

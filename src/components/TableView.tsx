@@ -39,7 +39,7 @@ export default function TableView({ tables, onSelectTable, onAddTable, onRefresh
     e.preventDefault();
     const trimmed = newSectionName.trim();
     if (!trimmed) return;
-    if (sections.map(s => s.toLowerCase()).includes(trimmed.toLowerCase())) {
+    if (sections.map(s => (s || '').toLowerCase()).includes(trimmed.toLowerCase())) {
       alert('This floor/section already exists!');
       return;
     }
@@ -49,7 +49,9 @@ export default function TableView({ tables, onSelectTable, onAddTable, onRefresh
     setIsAddingSection(false);
   };
 
-  const activeTables = tables.filter(t => t.type === activeTab);
+  const activeTables = tables.filter(t => t.type === activeTab).sort((a, b) => {
+    return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+  });
 
   const getStatusColor = (status: TableStatus) => {
     switch (status) {
@@ -77,7 +79,7 @@ export default function TableView({ tables, onSelectTable, onAddTable, onRefresh
   };
 
   return (
-    <div className="flex-1 bg-[#eaeaea] p-4 font-sans select-none overflow-y-auto">
+    <div className="flex-1 bg-[#eaeaea] p-4 font-sans select-none overflow-y-auto min-w-0 w-full relative">
       {/* Header action bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
         {/* Floor selector tabs */}
@@ -231,7 +233,7 @@ export default function TableView({ tables, onSelectTable, onAddTable, onRefresh
       )}
 
       {/* Grid Floor Layout of Tables */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4 py-2">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] content-start gap-4 py-2">
         {activeTables.map((table) => {
           const isBlank = table.status === 'blank';
           const isRunning = table.status === 'running' || table.status === 'running_kot';

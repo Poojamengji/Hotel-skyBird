@@ -63,12 +63,45 @@ export default function OperationsView({
   onRefresh
 }: OperationsViewProps) {
   const [activeSubTool, setActiveSubTool] = useState<'grid' | 'item_off' | 'expense' | 'cash_flow' | 'restaurant' | 'item_master'>(initialSubTool || 'grid');
+  const [showMasterConfig, setShowMasterConfig] = useState(false);
 
   React.useEffect(() => {
     if (initialSubTool) {
       setActiveSubTool(initialSubTool);
     }
   }, [initialSubTool]);
+
+  React.useEffect(() => {
+    const keysPressed = new Set<string>();
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (!e) return;
+      const keyChar = (e.key || '').toLowerCase();
+      const codeChar = (e.code || '').toLowerCase().replace('key', '');
+      if (keyChar) keysPressed.add(keyChar);
+      if (codeChar) keysPressed.add(codeChar);
+
+      if (e.altKey && keysPressed.has('s') && keysPressed.has('m')) {
+        setShowMasterConfig(prev => !prev);
+      }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (!e) return;
+      const keyChar = (e.key || '').toLowerCase();
+      const codeChar = (e.code || '').toLowerCase().replace('key', '');
+      if (keyChar) keysPressed.delete(keyChar);
+      if (codeChar) keysPressed.delete(codeChar);
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+    };
+  }, []);
 
   // New Expense state
   const [expCategory, setExpCategory] = useState('Vegetables');
@@ -152,7 +185,7 @@ export default function OperationsView({
   };
 
   return (
-    <div className="flex-1 bg-[#eaeaea] p-4 font-sans select-none overflow-y-auto">
+    <div className="flex-1 bg-[#eaeaea] p-4 font-sans select-none overflow-y-auto min-w-0 w-full relative">
       
       {/* Sub header navigation */}
       <div className="bg-white p-3 rounded-lg shadow-sm mb-4 border border-gray-200 flex items-center justify-between">
@@ -358,22 +391,24 @@ export default function OperationsView({
           </div>
 
           {/* Section: Master Configuration */}
-          <div>
-            <h3 className="text-xs font-black uppercase text-gray-500 tracking-wider mb-2">Master Configuration</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3.5">
-              <button 
-                onClick={() => setActiveSubTool('restaurant')}
-                className="bg-white border border-gray-200 hover:border-[#013a63] rounded-lg p-4 text-left shadow-sm hover:shadow transition-all group"
-                id="btn-restaurant-master"
-              >
-                <div className="bg-[#013a63]/10 p-2 rounded-lg w-10 h-10 flex items-center justify-center mb-3 group-hover:scale-105 transition-transform">
-                  <Settings className="w-5 h-5 text-[#013a63]" />
-                </div>
-                <h4 className="font-bold text-xs text-gray-800">Restaurant Master</h4>
-                <p className="text-[10px] text-gray-400 mt-1">Configure name, tagline, address, GSTIN & contacts</p>
-              </button>
+          {showMasterConfig && (
+            <div>
+              <h3 className="text-xs font-black uppercase text-gray-500 tracking-wider mb-2">Master Configuration</h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3.5">
+                <button 
+                  onClick={() => setActiveSubTool('restaurant')}
+                  className="bg-white border border-gray-200 hover:border-[#013a63] rounded-lg p-4 text-left shadow-sm hover:shadow transition-all group"
+                  id="btn-restaurant-master"
+                >
+                  <div className="bg-[#013a63]/10 p-2 rounded-lg w-10 h-10 flex items-center justify-center mb-3 group-hover:scale-105 transition-transform">
+                    <Settings className="w-5 h-5 text-[#013a63]" />
+                  </div>
+                  <h4 className="font-bold text-xs text-gray-800">Restaurant Master</h4>
+                  <p className="text-[10px] text-gray-400 mt-1">Configure name, tagline & GSTIN</p>
+                </button>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -652,38 +687,24 @@ export default function OperationsView({
                 />
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-bold text-gray-500 uppercase mb-1">GSTIN Number</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. 27SKYBIRD9481R1Z2"
-                    value={restGstin}
-                    onChange={(e) => setRestGstin(e.target.value)}
-                    className="w-full bg-white border border-gray-300 px-3 py-2 rounded-lg text-xs font-semibold focus:outline-none focus:border-[#013a63]"
-                    id="input-rest-gstin"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Address / Terminal</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Terminal #01"
-                    value={restAddress}
-                    onChange={(e) => setRestAddress(e.target.value)}
-                    className="w-full bg-white border border-gray-300 px-3 py-2 rounded-lg text-xs font-semibold focus:outline-none focus:border-[#013a63]"
-                    id="input-rest-address"
-                  />
-                </div>
+              <div>
+                <label className="block text-xs font-bold text-gray-500 uppercase mb-1">GSTIN Number</label>
+                <input
+                  type="text"
+                  placeholder="e.g. 27SKYBIRD9481R1Z2"
+                  value={restGstin}
+                  onChange={(e) => setRestGstin(e.target.value)}
+                  className="w-full bg-white border border-gray-300 px-3 py-2 rounded-lg text-xs font-semibold focus:outline-none focus:border-[#013a63]"
+                  id="input-rest-gstin"
+                />
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Support Phone</label>
+                  <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Contact Phone</label>
                   <input
                     type="text"
-                    placeholder="e.g. +91 98765 43210"
+                    placeholder="e.g. +91 9876543210"
                     value={restPhone}
                     onChange={(e) => setRestPhone(e.target.value)}
                     className="w-full bg-white border border-gray-300 px-3 py-2 rounded-lg text-xs font-semibold focus:outline-none focus:border-[#013a63]"
@@ -692,16 +713,27 @@ export default function OperationsView({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Support Email</label>
+                  <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Contact Email</label>
                   <input
                     type="email"
-                    placeholder="e.g. support@skybird.com"
+                    placeholder="e.g. contact@restaurant.com"
                     value={restEmail}
                     onChange={(e) => setRestEmail(e.target.value)}
                     className="w-full bg-white border border-gray-300 px-3 py-2 rounded-lg text-xs font-semibold focus:outline-none focus:border-[#013a63]"
                     id="input-rest-email"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Restaurant Address</label>
+                <textarea
+                  placeholder="e.g. 123 Gourmet Boulevard, Foodie City"
+                  value={restAddress}
+                  onChange={(e) => setRestAddress(e.target.value)}
+                  className="w-full bg-white border border-gray-300 px-3 py-2 rounded-lg text-xs font-semibold focus:outline-none focus:border-[#013a63] h-16 resize-none"
+                  id="input-rest-address"
+                />
               </div>
 
               {/* Connected Printer Configurations */}
@@ -768,10 +800,9 @@ export default function OperationsView({
             
             <div className="bg-[#fcfbf9] text-gray-900 font-mono p-4 rounded-lg shadow-inner text-[11px] border border-gray-200 relative">
               <div className="text-center space-y-1 pb-3 border-b border-dashed border-gray-300">
-                <h4 className="font-black text-xs tracking-tight text-red-900">{restName || "SHRI DEVI RESTRO"}</h4>
-                <p className="text-[9px] text-gray-500 font-bold leading-none">{restTagline || "SHRI DEVI SYSTEMS"}</p>
-                <p className="text-[8px] text-gray-400 leading-tight mt-1">{restAddress || "Terminal #01"} | GSTIN: {restGstin || "27SKYBIRD9481R1Z2"}</p>
-                <p className="text-[8px] text-gray-400 leading-tight">Contact: {restPhone || "+91 98765 43210"} | {restEmail || "support@skybird.com"}</p>
+                <h4 className="font-black text-xs tracking-tight text-red-900">{restName || "RESTAURANT NAME"}</h4>
+                <p className="text-[9px] text-gray-500 font-bold leading-none">{restTagline || "RESTAURANT TAGLINE"}</p>
+                <p className="text-[8px] text-gray-400 leading-tight mt-1">GSTIN: {restGstin || "NOT SET"}</p>
               </div>
 
               <div className="py-2 border-b border-dashed border-gray-300 space-y-0.5 text-[8px] text-gray-500">
@@ -811,7 +842,7 @@ export default function OperationsView({
 
               <div className="pt-2 text-center text-[9px] space-y-0.5 text-gray-500">
                 <p className="font-extrabold text-gray-700">PAID VIA: CASH</p>
-                <p className="italic">SYSTEM BY {restName || "SHRI DEVI RESTRO"}</p>
+                <p className="italic">SYSTEM BY {restName || "RESTAURANT"}</p>
                 <p className="font-black tracking-widest text-[8px] mt-1">=== VISIT US AGAIN ===</p>
               </div>
             </div>
@@ -822,7 +853,7 @@ export default function OperationsView({
                 <span>KOT Ticket Header Preview:</span>
               </div>
               <div className="bg-[#fcfbf9] text-center py-2.5 rounded border border-gray-200 font-mono text-[10px]">
-                <span className="font-black text-red-900 block">{restKotName || "RESTRO MASTER"}</span>
+                <span className="font-black text-red-900 block">{restKotName || "KOT HEADER"}</span>
                 <span className="text-gray-500 text-[8px] font-bold">KITCHEN ORDER TICKET (KOT)</span>
               </div>
             </div>

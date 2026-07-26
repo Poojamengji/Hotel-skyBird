@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Edit, Trash2 } from 'lucide-react';
+import { apiFetch, safeFetchJson } from '../lib/api';
 
 interface Item {
   id: number;
@@ -37,24 +38,13 @@ export default function ItemMaster({
 
   const fetchItemsAndCategories = async () => {
     if (!restaurantId) return;
-    try {
-      const itemsRes = await fetch(`/api/items/${restaurantId}`);
-      if (itemsRes.ok && itemsRes.headers.get("content-type")?.includes("application/json")) {
-        const data = await itemsRes.json();
-        setItems(Array.isArray(data) ? data : []);
-      }
-    } catch (err) {
-      console.error("Error fetching items:", err);
+    const itemsData = await safeFetchJson(`/api/items/${restaurantId}`);
+    if (itemsData && Array.isArray(itemsData)) {
+      setItems(itemsData);
     }
-
-    try {
-      const catsRes = await fetch(`/api/categories/${restaurantId}`);
-      if (catsRes.ok && catsRes.headers.get("content-type")?.includes("application/json")) {
-        const data = await catsRes.json();
-        setCategories(Array.isArray(data) ? data : []);
-      }
-    } catch (err) {
-      console.error("Error fetching categories:", err);
+    const catsData = await safeFetchJson(`/api/categories/${restaurantId}`);
+    if (catsData && Array.isArray(catsData)) {
+      setCategories(catsData);
     }
   };
 
@@ -66,7 +56,7 @@ export default function ItemMaster({
     e.preventDefault();
     const url = editingItem ? `/api/items/${editingItem.id}` : '/api/items';
     const method = editingItem ? 'PUT' : 'POST';
-    const res = await fetch(url, {
+    const res = await apiFetch(url, {
       method,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ restaurantId, name, price, categoryId })
@@ -96,7 +86,7 @@ export default function ItemMaster({
   };
 
   const handleDeleteItem = async (itemId: number) => {
-    const res = await fetch(`/api/items/${itemId}`, {
+    const res = await apiFetch(`/api/items/${itemId}`, {
       method: 'DELETE'
     });
     if (res.ok) {
@@ -113,14 +103,14 @@ export default function ItemMaster({
     e.preventDefault();
     const trimmed = newCategoryName.trim();
     if (!trimmed) return;
-    const isDuplicate = categories.some(cat => cat.name.toLowerCase() === trimmed.toLowerCase());
+    const isDuplicate = categories.some(cat => (cat.name || '').toLowerCase() === trimmed.toLowerCase());
     if (isDuplicate) {
       alert("A category with this name already exists.");
       return;
     }
 
     try {
-      const res = await fetch('/api/categories', {
+      const res = await apiFetch('/api/categories', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ restaurantId, name: trimmed })

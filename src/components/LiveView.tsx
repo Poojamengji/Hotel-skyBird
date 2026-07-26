@@ -12,7 +12,8 @@ import {
   ChevronDown,
   Printer,
   Check,
-  X
+  X,
+  Share2
 } from 'lucide-react';
 import { Order, RestaurantDetails } from '../types';
 
@@ -30,6 +31,55 @@ export default function LiveView({ orders, onUpdateOrderStatus, onRefresh, resta
   const [preparedItems, setPreparedItems] = useState<Record<string, boolean>>({});
   const [kotModalOrder, setKotModalOrder] = useState<Order | null>(null);
   const [isKotPrinting, setIsKotPrinting] = useState(false);
+  const [copiedKotText, setCopiedKotText] = useState(false);
+
+  const getKotReceiptText = (order: Order, details: any) => {
+    const line = "--------------------------------\n";
+    const dLine = "================================\n";
+    let txt = "";
+    txt += dLine;
+    txt += `${(details?.kotName || "KITCHEN ORDER TICKET").toUpperCase()}\n`;
+    txt += `KOT ONLY\n`;
+    txt += dLine;
+    txt += `DATE: ${new Date(order.createdAt).toLocaleDateString('en-IN')}\n`;
+    txt += `KOT NO: ${order.kotNumber}\n`;
+    txt += `TIME: ${order.timeStr}\n`;
+    txt += `TABLE: ${order.tableId || "N/A"}\n`;
+    txt += line;
+    txt += `ITEMS:\n`;
+    const items = order.items as any[];
+    if (Array.isArray(items)) {
+      items.forEach((item: any) => {
+        txt += `- ${item.name} x ${item.quantity}\n`;
+      });
+    }
+    txt += dLine;
+    return txt;
+  };
+
+  const handleCopyKot = () => {
+    if (!kotModalOrder) return;
+    const txt = getKotReceiptText(kotModalOrder, restaurantDetails);
+    navigator.clipboard.writeText(txt).then(() => {
+      setCopiedKotText(true);
+      setTimeout(() => setCopiedKotText(false), 2000);
+    }).catch(err => {
+      console.error("Failed to copy KOT text:", err);
+    });
+  };
+
+  const handleSafeKotPrint = () => {
+    setIsKotPrinting(true);
+    try {
+      window.print();
+    } catch (err) {
+      console.error("KOT Print failed:", err);
+      alert("Printing is restricted inside the AI Studio sandboxed preview frame. Please click 'Open POS in New Tab' to print directly to your thermal kitchen printer!");
+    }
+    setTimeout(() => {
+      setIsKotPrinting(false);
+    }, 1500);
+  };
 
   // Filter orders
   const filteredOrders = orders.filter(order => {
@@ -57,7 +107,7 @@ export default function LiveView({ orders, onUpdateOrderStatus, onRefresh, resta
   };
 
   return (
-    <div className="flex-1 bg-[#eaeaea] p-4 font-sans select-none overflow-y-auto">
+    <div className="flex-1 bg-[#eaeaea] p-4 font-sans select-none overflow-y-auto min-w-0 w-full relative">
       {/* Sub-Header: Tabs & Control Actions */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-4">
         {/* Left Side Tabs */}
@@ -149,7 +199,7 @@ export default function LiveView({ orders, onUpdateOrderStatus, onRefresh, resta
           </button>
         </div>
       ) : activeSubTab === 'kot_view' ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] content-start gap-4">
           {filteredOrders.map((order) => {
             const isDineIn = order.type === 'dine_in';
             const isReady = order.status === 'ready';
@@ -281,7 +331,7 @@ export default function LiveView({ orders, onUpdateOrderStatus, onRefresh, resta
           })}
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] content-start gap-4">
           {filteredOrders.map((order) => {
             const isDineIn = order.type === 'dine_in';
             const isReady = order.status === 'ready';
@@ -484,7 +534,7 @@ export default function LiveView({ orders, onUpdateOrderStatus, onRefresh, resta
               <div className="absolute bottom-0 left-0 right-0 h-1 bg-gradient-to-t from-gray-300 to-transparent"></div>
             </div>
 
-            {/* Action Buttons */}
+             {/* Action Buttons */}
             <div className="mt-5 space-y-3.5 font-bold">
               {/* PRINT TROUBLESHOOTING BANNER */}
               <div className="bg-amber-500/10 border border-amber-500/30 rounded-lg p-3 text-[11px] text-amber-200 font-normal space-y-1.5 no-print">
@@ -493,10 +543,20 @@ export default function LiveView({ orders, onUpdateOrderStatus, onRefresh, resta
                   <span className="text-amber-400">ASSIGNED KITCHEN PRINTER: "{restaurantDetails?.kotPrinterName || "KOT-80 Kitchen Printer"}"</span>
                 </p>
                 <p className="leading-relaxed">
-                  If the print dialog does not open, click the <strong className="text-white">"Open in new tab"</strong> button at the top-right corner of the screen. Browsers block print commands inside preview frames (iframes).
+                  If the print dialog does not open, click the button below to open the application in a new browser tab. Browsers block print actions inside preview iframes.
                 </p>
+                <div className="pt-1">
+                  <a 
+                    href={window.location.href} 
+                    target="_blank" 
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center space-x-1 px-2.5 py-1 bg-amber-500 hover:bg-amber-400 text-gray-900 rounded font-bold transition-all text-[10px]"
+                  >
+                    <span>Open POS in New Tab to Print</span>
+                  </a>
+                </div>
                 <p className="text-[10px] text-gray-300">
-                  Tip: In the print dialog, change your destination printer to <strong className="text-white">"{restaurantDetails?.kotPrinterName || "KOT-80 Kitchen Printer"}"</strong> and set <strong className="text-white">Margins to "None"</strong>!
+                  Tip: In the print dialog, select <strong className="text-white">"{restaurantDetails?.kotPrinterName || "KOT-80 Kitchen Printer"}"</strong> and set <strong className="text-white">Margins to "None"</strong>.
                 </p>
               </div>
 
@@ -505,29 +565,40 @@ export default function LiveView({ orders, onUpdateOrderStatus, onRefresh, resta
                   Sending KOT escape codes to kitchen printer...
                 </div>
               ) : (
-                <div className="flex space-x-2 text-xs no-print">
-                  <button 
-                    onClick={() => {
-                      setIsKotPrinting(true);
-                      window.print();
-                      setTimeout(() => {
-                        setIsKotPrinting(false);
-                      }, 2000);
-                    }}
-                    className="flex-1 py-3 bg-amber-500 text-gray-900 rounded-lg hover:bg-amber-400 transition-colors flex items-center justify-center space-x-2 font-black"
-                  >
-                    <Printer className="w-4 h-4 text-gray-900" />
-                    <span>Thermal Kitchen Print</span>
-                  </button>
+                <div className="flex flex-col space-y-2 no-print">
+                  <div className="flex space-x-2 text-xs">
+                    <button 
+                      onClick={handleSafeKotPrint}
+                      className="flex-1 py-3 bg-amber-500 text-gray-900 rounded-lg hover:bg-amber-400 transition-colors flex items-center justify-center space-x-2 font-black"
+                    >
+                      <Printer className="w-4 h-4 text-gray-900" />
+                      <span>Thermal Kitchen Print</span>
+                    </button>
+
+                    <button 
+                      onClick={handleSafeKotPrint}
+                      className="py-3 px-4 bg-gray-800 hover:bg-gray-700 text-white rounded-lg transition-colors font-black"
+                      title="Real Paper Print"
+                    >
+                      <span>Browser Print</span>
+                    </button>
+                  </div>
 
                   <button 
-                    onClick={() => {
-                      window.print();
-                    }}
-                    className="py-3 px-4 bg-gray-800 hover:bg-gray-700 text-white rounded-lg transition-colors font-black"
-                    title="Real Paper Print"
+                    onClick={handleCopyKot}
+                    className="w-full py-2.5 bg-gray-850 hover:bg-gray-800 border border-gray-700 text-gray-200 rounded-lg transition-colors flex items-center justify-center space-x-2 text-xs font-bold"
                   >
-                    <span>Browser Print</span>
+                    {copiedKotText ? (
+                      <>
+                        <Check className="w-4 h-4 text-green-400" />
+                        <span className="text-green-400">KOT Copied to Clipboard!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Share2 className="w-4 h-4 text-amber-400" />
+                        <span>Copy KOT Text for Kitchen / WhatsApp</span>
+                      </>
+                    )}
                   </button>
                 </div>
               )}

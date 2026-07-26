@@ -11,9 +11,11 @@ import {
   ShoppingBag,
   Briefcase
 } from 'lucide-react';
+import { apiFetch, safeFetchJson } from '../lib/api';
 
 interface ReportsViewProps {
   onRefresh: () => void;
+  restaurantId: string;
 }
 
 interface TopItem {
@@ -30,19 +32,18 @@ interface SalesReportsData {
   totalExpenses: number;
 }
 
-export default function ReportsView({ onRefresh }: ReportsViewProps) {
+export default function ReportsView({ onRefresh, restaurantId }: ReportsViewProps) {
   const [data, setData] = useState<SalesReportsData | null>(null);
   const [loading, setLoading] = useState(true);
 
   const fetchReportData = async () => {
     try {
-      const response = await fetch('/api/reports/sales');
-      if (response.ok) {
-        const json = await response.json();
+      const json = await safeFetchJson(`/api/reports/sales?restaurantId=${restaurantId}`);
+      if (json) {
         setData(json);
       }
     } catch (err) {
-      console.error("Failed to load reports:", err);
+      console.warn("Failed to load reports:", err);
     } finally {
       setLoading(false);
     }
@@ -75,7 +76,7 @@ export default function ReportsView({ onRefresh }: ReportsViewProps) {
   const maxQty = Math.max(...topItems.map(item => item.qty), 1);
 
   return (
-    <div className="flex-1 bg-[#eaeaea] p-4 font-sans select-none overflow-y-auto">
+    <div className="flex-1 bg-[#eaeaea] p-4 font-sans select-none overflow-y-auto overflow-x-hidden min-w-0">
       
       {/* Analytics stats bar */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-5">
@@ -124,7 +125,7 @@ export default function ReportsView({ onRefresh }: ReportsViewProps) {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-5">
         
         {/* CUSTOM SVG BAR CHART: Popular/Top Selling Items */}
-        <div className="bg-white p-5 rounded-xl shadow-sm border border-gray-200 flex flex-col justify-between h-[360px]">
+        <div className="bg-white p-5 rounded-xl shadow-sm border border-gray-200 flex flex-col justify-between h-[300px] md:h-[360px]">
           <div>
             <div className="flex items-center space-x-2 mb-1">
               <BarChart2 className="w-4 h-4 text-[#013a63]" />
@@ -165,7 +166,7 @@ export default function ReportsView({ onRefresh }: ReportsViewProps) {
         </div>
 
         {/* PIE CHART / RING CHART: Category Share */}
-        <div className="bg-white p-5 rounded-xl shadow-sm border border-gray-200 flex flex-col justify-between h-[360px]">
+        <div className="bg-white p-5 rounded-xl shadow-sm border border-gray-200 flex flex-col justify-between h-[300px] md:h-[360px]">
           <div>
             <div className="flex items-center space-x-2 mb-1">
               <PieChart className="w-4 h-4 text-[#013a63]" />

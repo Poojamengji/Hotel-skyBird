@@ -82,9 +82,9 @@ export interface RestaurantDetails {
   kotName: string;
   tagline: string;
   gstin: string;
-  address: string;
-  phone: string;
-  email: string;
+  address?: string;
+  phone?: string;
+  email?: string;
   printerName?: string;
   kotPrinterName?: string;
 }
